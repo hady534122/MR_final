@@ -1,0 +1,41 @@
+# MR Autohaus Germany — Auto-Import & Admin-Portal
+
+## Problem Statement
+Website/Programm, das Autos automatisch von der mobile.de-Händlerseite
+https://home.mobile.de/KARIMPOURAUTOHANDEL holt: neue Fahrzeuge hinzufügen, verkaufte
+löschen, mit allen Infos & Bildern. Bilder komplett bearbeitet: fremde Logos/Texte +
+Kennzeichen entfernt, nur MR-Logo (oben rechts). Vollständiges professionelles Admin-Portal
+mit Live-Import, Logs/Verlauf, Preis-Aufschlag (z. B. +20 %). Open-Source/kostenlos. Wird
+mehrtausendfach verkauft → muss top & professionell sein.
+
+## Architektur
+- **Backend** FastAPI + MongoDB + APScheduler (Cron 10/15/21 Europe/Berlin)
+- **Scraper** Playwright (echter Chromium + Xvfb via pyvirtualdisplay + stealth) umgeht Akamai-Bot-Schutz
+  auf home.mobile.de. Parser: BeautifulSoup. Browser in /app/.pw-browsers (persistent).
+- **Bildbearbeitung** (Open-Source, kostenlos): Pillow + OpenCV
+  - Oberer Marken-Balken deckt fremdes Karimpour-Logo/Text/www-Wasserzeichen ab
+  - MR-Logo (kreisförmig) oben rechts
+  - Kennzeichen-Erkennung (Haar-Cascade, konservativ, max 2/Bild) + Gaussian-Blur
+- **Frontend** React (Schwarz/Gold, Oswald/Barlow Fonts)
+
+## Implementiert (Stand: Juni 2026)
+- Auto-Scraping 20 Fahrzeuge (Titel, Preis, EZ, km, kW/PS, Kraftstoff, Zustandsflags, NEU-Badge, Bild)
+- Auto-Sync 3×/Tag + manuell; neue hinzufügen / verkaufte löschen
+- Bildbearbeitung: Fremd-Branding abgedeckt + MR-Logo + Kennzeichen-Blur
+- Preis-Aufschlag global (%) + Rundung + Preis-Override pro Fahrzeug
+- Admin-Portal: Dashboard, Fahrzeuge (Preis/Ausblenden), Import (Live-Fortschritt + Live-Log),
+  Verlauf (alle Import-Läufe mit Events), Einstellungen (Aufschlag)
+- Öffentliche Seite: Hero, Fahrzeug-Grid, Filter (Kraftstoff/Sortierung), Detailseite, WhatsApp/Anruf
+
+## Bekannte Grenzen / Backlog
+- **Nur 1 Bild pro Fahrzeug** (Händlerseite liefert nur Thumbnail; Detailseiten suchen.mobile.de
+  sind stärker bot-geschützt). P1: vollständige Foto-Galerie über Detailseiten/Proxy.
+- Logo-Erkennung ist zonenbasiert (oberer Balken), keine generische ML-Logo-Erkennung.
+- Kein Auth am Admin-Portal (P1: Login hinzufügen).
+
+## API
+- GET /api/cars, /api/cars/{ad_id}, /api/dealer
+- GET/PUT /api/admin/settings (markup_percent, round_to)
+- GET /api/admin/cars, PATCH /api/admin/cars/{ad_id} (price_override, hidden)
+- GET /api/admin/logs, /api/admin/progress
+- GET /api/sync/status, POST /api/sync

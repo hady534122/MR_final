@@ -1,0 +1,482 @@
+import { useEffect, useState } from "react";
+import "@/App.css";
+import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from "react-router-dom";
+import axios from "axios";
+import { Phone, MessageCircle, Gauge, Calendar, Fuel, Zap, ArrowLeft, RefreshCw, ShieldCheck, MapPin, Filter } from "lucide-react";
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API = `${BACKEND_URL}/api`;
+
+const PHONE = "0155 616 25876";
+const PHONE_TEL = "+4915561625876";
+const WA = `https://wa.me/4915561625876`;
+
+const img = (path) => (path ? `${BACKEND_URL}${path}` : null);
+
+function Header() {
+  const navigate = useNavigate();
+  return (
+    <header style={{ position: "sticky", top: 0, zIndex: 20, background: "rgba(8,8,8,0.85)", backdropFilter: "blur(14px)", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ maxWidth: 1240, margin: "0 auto", padding: "14px 22px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div data-testid="brand-logo" onClick={() => navigate("/")} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+          <img src="/mr-logo.png" alt="MR Autohaus Germany" style={{ width: 52, height: 52, borderRadius: "50%", boxShadow: "0 0 0 1px var(--gold)" }} />
+          <div>
+            <div className="font-head gold-text" style={{ fontSize: 20, fontWeight: 700, lineHeight: 1 }}>MR AUTOHAUS</div>
+            <div className="font-head" style={{ fontSize: 11, letterSpacing: "0.35em", color: "var(--silver)" }}>GERMANY</div>
+          </div>
+        </div>
+        <a data-testid="header-call-btn" href={`tel:${PHONE_TEL}`} className="btn-gold" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+          <Phone size={16} /> {PHONE}
+        </a>
+      </div>
+    </header>
+  );
+}
+
+function Hero({ count }) {
+  return (
+    <section style={{ position: "relative", overflow: "hidden", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ maxWidth: 1240, margin: "0 auto", padding: "70px 22px 56px", textAlign: "center" }} className="fade-in">
+        <img src="/mr-logo.png" alt="Logo" style={{ width: 120, height: 120, borderRadius: "50%", margin: "0 auto 22px", boxShadow: "0 0 40px rgba(198,160,74,0.25)" }} />
+        <h1 className="font-head" style={{ fontSize: "clamp(34px, 6vw, 62px)", fontWeight: 700, lineHeight: 1.05 }}>
+          <span className="gold-text">GEPRÜFTE FAHRZEUGE</span><br />ZUM BESTEN PREIS
+        </h1>
+        <p style={{ color: "var(--muted)", maxWidth: 620, margin: "18px auto 0", fontSize: 17 }}>
+          Kaufen · Verkaufen · Finanzierung — auch über das JOBcenter, ohne Anzahlung & mit schneller Zusage.
+        </p>
+        <div style={{ display: "flex", gap: 14, justifyContent: "center", marginTop: 30, flexWrap: "wrap" }}>
+          <a href="#fahrzeuge" className="btn-gold" data-testid="hero-browse-btn">Fahrzeuge ansehen{count ? ` (${count})` : ""}</a>
+          <a href={WA} target="_blank" rel="noreferrer" className="btn-ghost" data-testid="hero-whatsapp-btn" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <MessageCircle size={16} /> WhatsApp
+          </a>
+        </div>
+        <div style={{ display: "flex", gap: 26, justifyContent: "center", marginTop: 40, flexWrap: "wrap", color: "var(--silver)" }}>
+          {[["Ohne Anzahlung", ShieldCheck], ["JOBcenter Finanzierung", ShieldCheck], ["Schnelle Zusage", ShieldCheck]].map(([t, Icon], i) => (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+              <Icon size={16} color="var(--gold)" /> {t}
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CarCard({ car }) {
+  const navigate = useNavigate();
+  return (
+    <div className="car-card fade-in" data-testid={`car-card-${car.ad_id}`} onClick={() => navigate(`/fahrzeug/${car.ad_id}`)}>
+      <div style={{ position: "relative", aspectRatio: "4/3", overflow: "hidden", background: "#000" }}>
+        {car.image ? (
+          <img src={img(car.image)} alt={car.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} loading="lazy" />
+        ) : (
+          <div style={{ display: "grid", placeItems: "center", height: "100%", color: "var(--muted)" }}>Kein Bild</div>
+        )}
+        {car.is_new && <span className="badge-new" style={{ position: "absolute", top: 12, left: 12 }}>NEU</span>}
+      </div>
+      <div style={{ padding: "16px 18px 18px" }}>
+        <h3 className="font-head" style={{ fontSize: 17, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{car.title}</h3>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 10, color: "var(--muted)", fontSize: 13 }}>
+          {car.first_registration && <span style={{ display: "flex", alignItems: "center", gap: 5 }}><Calendar size={14} />{car.first_registration}</span>}
+          {car.mileage_km && <span style={{ display: "flex", alignItems: "center", gap: 5 }}><Gauge size={14} />{Number(car.mileage_km).toLocaleString("de-DE")} km</span>}
+          {car.power_ps && <span style={{ display: "flex", alignItems: "center", gap: 5 }}><Zap size={14} />{car.power_ps} PS</span>}
+          {car.fuel && <span style={{ display: "flex", alignItems: "center", gap: 5 }}><Fuel size={14} />{car.fuel}</span>}
+        </div>
+        <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: 14 }}>
+          <div className="font-head gold-text" data-testid={`car-price-${car.ad_id}`} style={{ fontSize: 24, fontWeight: 700 }}>{car.display_price_raw || car.price_raw || "Auf Anfrage"}</div>
+          {car.monthly_rate && <div style={{ color: "var(--muted)", fontSize: 12 }}>ab {car.monthly_rate}/mtl.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Home() {
+  const [cars, setCars] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [fuel, setFuel] = useState("");
+  const [sort, setSort] = useState("newest");
+
+  const load = () => {
+    setLoading(true);
+    const params = new URLSearchParams();
+    if (fuel) params.set("fuel", fuel);
+    params.set("sort", sort);
+    axios.get(`${API}/cars?${params.toString()}`).then((r) => {
+      setCars(r.data.cars);
+      setLoading(false);
+    }).catch(() => setLoading(false));
+  };
+  useEffect(load, [fuel, sort]);
+
+  const fuels = [...new Set(cars.map((c) => c.fuel).filter(Boolean))];
+
+  return (
+    <>
+      <Hero count={cars.length} />
+      <main id="fahrzeuge" style={{ maxWidth: 1240, margin: "0 auto", padding: "48px 22px 80px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16, marginBottom: 28 }}>
+          <div>
+            <h2 className="font-head" style={{ fontSize: 30, fontWeight: 700 }}>UNSERE <span className="gold-text">FAHRZEUGE</span></h2>
+            <div className="gold-line" style={{ width: 90, marginTop: 8 }} />
+          </div>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--muted)" }}><Filter size={16} /></div>
+            <select data-testid="filter-fuel" value={fuel} onChange={(e) => setFuel(e.target.value)}>
+              <option value="">Alle Kraftstoffe</option>
+              {fuels.map((f) => <option key={f} value={f}>{f}</option>)}
+            </select>
+            <select data-testid="sort-select" value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="newest">Neueste zuerst</option>
+              <option value="price_asc">Preis aufsteigend</option>
+              <option value="price_desc">Preis absteigend</option>
+              <option value="km_asc">Kilometer aufsteigend</option>
+            </select>
+          </div>
+        </div>
+
+        {loading ? (
+          <div style={{ display: "grid", placeItems: "center", padding: 80 }}><div className="spinner" /></div>
+        ) : cars.length === 0 ? (
+          <div style={{ textAlign: "center", padding: 60, color: "var(--muted)" }}>Aktuell keine Fahrzeuge verfügbar.</div>
+        ) : (
+          <div data-testid="car-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 24 }}>
+            {cars.map((c) => <CarCard key={c.ad_id} car={c} />)}
+          </div>
+        )}
+      </main>
+      <Footer />
+    </>
+  );
+}
+
+function CarDetail() {
+  const { adId } = useParams();
+  const navigate = useNavigate();
+  const [car, setCar] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+
+  useEffect(() => {
+    axios.get(`${API}/cars/${adId}`).then((r) => { setCar(r.data); setLoading(false); })
+      .catch(() => { setNotFound(true); setLoading(false); });
+  }, [adId]);
+
+  if (loading) return <div style={{ display: "grid", placeItems: "center", padding: 120 }}><div className="spinner" /></div>;
+  if (notFound || !car) return (
+    <div style={{ textAlign: "center", padding: 100 }}>
+      <p style={{ color: "var(--muted)" }}>Fahrzeug nicht gefunden oder bereits verkauft.</p>
+      <button className="btn-gold" style={{ marginTop: 20 }} onClick={() => navigate("/")}>Zurück zur Übersicht</button>
+    </div>
+  );
+
+  const specs = [
+    ["Erstzulassung", car.first_registration, Calendar],
+    ["Kilometerstand", car.mileage_km ? `${Number(car.mileage_km).toLocaleString("de-DE")} km` : null, Gauge],
+    ["Leistung", car.power_ps ? `${car.power_ps} PS (${car.power_kw} kW)` : null, Zap],
+    ["Kraftstoff", car.fuel, Fuel],
+  ].filter((s) => s[1]);
+
+  return (
+    <div style={{ maxWidth: 1100, margin: "0 auto", padding: "28px 22px 80px" }} className="fade-in">
+      <button className="btn-ghost" data-testid="back-btn" onClick={() => navigate("/")} style={{ display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 22 }}>
+        <ArrowLeft size={16} /> Zurück
+      </button>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 30 }}>
+        <div style={{ borderRadius: 18, overflow: "hidden", border: "1px solid var(--border)", background: "#000" }}>
+          {car.image ? <img src={img(car.image)} alt={car.title} style={{ width: "100%", display: "block" }} data-testid="detail-image" /> : <div style={{ padding: 80, textAlign: "center", color: "var(--muted)" }}>Kein Bild</div>}
+        </div>
+        <div>
+          {car.is_new && <span className="badge-new">NEU</span>}
+          <h1 className="font-head" data-testid="detail-title" style={{ fontSize: 30, fontWeight: 700, marginTop: 10 }}>{car.title}</h1>
+          <div className="font-head gold-text" style={{ fontSize: 40, fontWeight: 700, marginTop: 6 }}>{car.display_price_raw || car.price_raw || "Auf Anfrage"}</div>
+          {car.monthly_rate && <div style={{ color: "var(--muted)", marginTop: 4 }}>Finanzierung ab {car.monthly_rate} / Monat</div>}
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 12, marginTop: 24 }}>
+            {specs.map(([label, val, Icon]) => (
+              <div className="spec-chip" key={label}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--gold)", fontSize: 12, textTransform: "uppercase", letterSpacing: "0.05em" }}><Icon size={14} />{label}</div>
+                <div style={{ marginTop: 6, fontSize: 16, fontWeight: 600 }}>{val}</div>
+              </div>
+            ))}
+          </div>
+
+          {car.condition_flags?.length > 0 && (
+            <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {car.condition_flags.map((f) => <span key={f} className="spec-chip" style={{ padding: "6px 12px", fontSize: 13 }}>{f}</span>)}
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 14, marginTop: 28, flexWrap: "wrap" }}>
+            <a href={`tel:${PHONE_TEL}`} className="btn-gold" data-testid="detail-call-btn" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><Phone size={16} /> Anrufen</a>
+            <a href={`${WA}?text=${encodeURIComponent("Hallo, ich interessiere mich für: " + car.title)}`} target="_blank" rel="noreferrer" className="btn-ghost" data-testid="detail-whatsapp-btn" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={16} /> WhatsApp</a>
+          </div>
+        </div>
+      </div>
+      <Footer />
+    </div>
+  );
+}
+
+function Footer() {
+  return (
+    <footer style={{ borderTop: "1px solid var(--border)", marginTop: 60 }}>
+      <div style={{ maxWidth: 1240, margin: "0 auto", padding: "40px 22px", display: "flex", flexWrap: "wrap", gap: 30, justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <img src="/mr-logo.png" alt="Logo" style={{ width: 60, height: 60, borderRadius: "50%" }} />
+          <div>
+            <div className="font-head gold-text" style={{ fontSize: 18, fontWeight: 700 }}>MR AUTOHAUS GERMANY</div>
+            <div style={{ color: "var(--muted)", fontSize: 13, display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}><MapPin size={14} /> Mainz-Kastel</div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+          <a href={`tel:${PHONE_TEL}`} className="btn-gold" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 14 }}><Phone size={16} /> {PHONE}</a>
+          <a href={WA} target="_blank" rel="noreferrer" className="btn-ghost" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><MessageCircle size={16} /> WhatsApp</a>
+        </div>
+      </div>
+      <div style={{ textAlign: "center", color: "var(--muted)", fontSize: 12, padding: "0 0 24px" }}>
+        © {new Date().getFullYear()} MR Autohaus Germany · <Link to="/admin" style={{ color: "var(--muted)" }}>Admin</Link>
+      </div>
+    </footer>
+  );
+}
+
+const EVENT_STYLE = {
+  added: { c: "#5bd18a", l: "Hinzugefügt" },
+  removed: { c: "#e07a5f", l: "Entfernt" },
+  plate: { c: "#e8c874", l: "Kennzeichen" },
+  error: { c: "#e05f5f", l: "Fehler" },
+  success: { c: "#5bd18a", l: "Erfolg" },
+  info: { c: "#8ab4f8", l: "Info" },
+};
+
+function AdminNav({ tab, setTab }) {
+  const tabs = [["dashboard", "Dashboard"], ["cars", "Fahrzeuge"], ["import", "Import"], ["logs", "Verlauf"], ["settings", "Einstellungen"]];
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28, borderBottom: "1px solid var(--border)", paddingBottom: 14 }}>
+      {tabs.map(([k, l]) => (
+        <button key={k} data-testid={`admin-tab-${k}`} onClick={() => setTab(k)}
+          className={tab === k ? "btn-gold" : "btn-ghost"} style={{ padding: "9px 18px", fontSize: 13 }}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function StatCard({ label, value, accent }) {
+  return (
+    <div className="spec-chip" style={{ padding: 20 }}>
+      <div style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</div>
+      <div className="font-head" style={{ fontSize: 34, fontWeight: 700, marginTop: 6, color: accent || "var(--text)" }}>{value}</div>
+    </div>
+  );
+}
+
+function ImportPanel({ status, onSync }) {
+  const [prog, setProg] = useState(null);
+  useEffect(() => {
+    const load = () => axios.get(`${API}/admin/progress`).then((r) => setProg(r.data));
+    load();
+    const t = setInterval(load, 1500);
+    return () => clearInterval(t);
+  }, []);
+  const running = prog?.running || status?.running;
+  const pct = prog?.total ? Math.round((prog.current / prog.total) * 100) : 0;
+  return (
+    <div className="fade-in">
+      <div className="spec-chip" style={{ padding: 24, marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
+          <div>
+            <div className="font-head" style={{ fontSize: 20, fontWeight: 600 }}>Manueller Import</div>
+            <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>Holt Fahrzeuge von mobile.de, bearbeitet Bilder & aktualisiert die Seite.</div>
+          </div>
+          <button className="btn-gold" data-testid="admin-sync-btn" onClick={onSync} disabled={running}
+            style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            <RefreshCw size={16} style={{ animation: running ? "spin 0.9s linear infinite" : "none" }} />
+            {running ? "Import läuft…" : "Jetzt importieren"}
+          </button>
+        </div>
+        {running && (
+          <div style={{ marginTop: 18 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--silver)", marginBottom: 6 }}>
+              <span>{prog?.phase || "…"}</span><span>{prog?.current}/{prog?.total} ({pct}%)</span>
+            </div>
+            <div style={{ height: 8, background: "var(--bg-soft)", borderRadius: 999, overflow: "hidden" }}>
+              <div style={{ width: `${pct}%`, height: "100%", background: "linear-gradient(90deg, var(--gold), var(--gold-bright))", transition: "width 0.4s ease" }} />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="spec-chip" style={{ padding: 0, overflow: "hidden" }}>
+        <div style={{ padding: "14px 18px", borderBottom: "1px solid var(--border)", fontWeight: 600 }} className="font-head">Live-Protokoll</div>
+        <div data-testid="import-log" style={{ maxHeight: 380, overflowY: "auto" }}>
+          {(prog?.events || []).slice().reverse().map((e, i) => {
+            const st = EVENT_STYLE[e.kind] || EVENT_STYLE.info;
+            return (
+              <div key={i} style={{ display: "flex", gap: 12, padding: "10px 18px", borderBottom: "1px solid rgba(255,255,255,0.03)", fontSize: 13 }}>
+                <span style={{ color: st.c, fontWeight: 600, minWidth: 96 }}>{st.l}</span>
+                <span style={{ color: "var(--silver)" }}>{e.message}</span>
+                <span style={{ marginLeft: "auto", color: "var(--muted)", fontSize: 11, whiteSpace: "nowrap" }}>{new Date(e.time).toLocaleTimeString("de-DE")}</span>
+              </div>
+            );
+          })}
+          {(!prog?.events || prog.events.length === 0) && <div style={{ padding: 20, color: "var(--muted)" }}>Noch keine Aktivität.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CarsPanel() {
+  const [cars, setCars] = useState([]);
+  const load = () => axios.get(`${API}/admin/cars`).then((r) => setCars(r.data.cars));
+  useEffect(() => { load(); }, []);
+
+  const setPrice = async (ad_id, val) => {
+    await axios.patch(`${API}/admin/cars/${ad_id}`, { price_override: val ? parseInt(val) : 0 });
+    load();
+  };
+  const toggleHidden = async (ad_id, hidden) => {
+    await axios.patch(`${API}/admin/cars/${ad_id}`, { hidden });
+    load();
+  };
+
+  return (
+    <div className="fade-in" data-testid="admin-cars-panel">
+      <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 14 }}>Eigenen Preis überschreiben (leer = automatischer Aufschlag) · Fahrzeug aus-/einblenden.</div>
+      <div style={{ display: "grid", gap: 12 }}>
+        {cars.map((c) => (
+          <div key={c.ad_id} className="spec-chip" style={{ display: "flex", gap: 16, alignItems: "center", padding: 12, flexWrap: "wrap", opacity: c.hidden ? 0.55 : 1 }}>
+            <img src={img(c.image)} alt="" style={{ width: 90, height: 66, objectFit: "cover", borderRadius: 8, background: "#000" }} />
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div className="font-head" style={{ fontWeight: 600, fontSize: 15 }}>{c.title}</div>
+              <div style={{ color: "var(--muted)", fontSize: 12 }}>Original: {c.price_raw} · Anzeige: <span style={{ color: "var(--gold-bright)" }}>{c.display_price_raw}</span></div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input data-testid={`price-input-${c.ad_id}`} type="number" placeholder="Eigener €" defaultValue={c.price_override || ""} style={{ width: 120 }}
+                onBlur={(e) => setPrice(c.ad_id, e.target.value)} />
+            </div>
+            <button className={c.hidden ? "btn-gold" : "btn-ghost"} data-testid={`toggle-hidden-${c.ad_id}`} onClick={() => toggleHidden(c.ad_id, !c.hidden)} style={{ padding: "8px 14px", fontSize: 12 }}>
+              {c.hidden ? "Einblenden" : "Ausblenden"}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LogsPanel() {
+  const [logs, setLogs] = useState([]);
+  const [open, setOpen] = useState(null);
+  useEffect(() => { axios.get(`${API}/admin/logs`).then((r) => setLogs(r.data.logs)); }, []);
+  return (
+    <div className="fade-in" data-testid="admin-logs-panel">
+      {logs.length === 0 && <div style={{ color: "var(--muted)" }}>Noch keine Importe.</div>}
+      <div style={{ display: "grid", gap: 12 }}>
+        {logs.map((l) => (
+          <div key={l.run_id} className="spec-chip" style={{ padding: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10, cursor: "pointer" }} onClick={() => setOpen(open === l.run_id ? null : l.run_id)}>
+              <div>
+                <span style={{ color: l.status === "success" ? "#5bd18a" : "#e05f5f", fontWeight: 700 }}>{l.status === "success" ? "✓ Erfolgreich" : "✗ Fehler"}</span>
+                <span style={{ color: "var(--muted)", marginLeft: 10, fontSize: 13 }}>{new Date(l.started_at).toLocaleString("de-DE")} · {l.trigger}</span>
+              </div>
+              <div style={{ fontSize: 13, color: "var(--silver)" }}>
+                {l.added ?? 0} neu · {l.updated ?? 0} aktual. · {l.removed ?? 0} entfernt · {l.plates_blurred ?? 0} Kennz. · {l.duration_sec}s
+              </div>
+            </div>
+            {open === l.run_id && (
+              <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10, maxHeight: 260, overflowY: "auto" }}>
+                {(l.events || []).map((e, i) => {
+                  const st = EVENT_STYLE[e.kind] || EVENT_STYLE.info;
+                  return <div key={i} style={{ fontSize: 12, padding: "5px 0", display: "flex", gap: 10 }}>
+                    <span style={{ color: st.c, minWidth: 90 }}>{st.l}</span><span style={{ color: "var(--silver)" }}>{e.message}</span>
+                  </div>;
+                })}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SettingsPanel() {
+  const [s, setS] = useState(null);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { axios.get(`${API}/admin/settings`).then((r) => setS(r.data)); }, []);
+  const save = async () => {
+    const r = await axios.put(`${API}/admin/settings`, { markup_percent: parseFloat(s.markup_percent), round_to: parseInt(s.round_to) });
+    setS(r.data); setSaved(true); setTimeout(() => setSaved(false), 2000);
+  };
+  if (!s) return <div className="spinner" />;
+  return (
+    <div className="fade-in" data-testid="admin-settings-panel" style={{ maxWidth: 460 }}>
+      <div className="spec-chip" style={{ padding: 24 }}>
+        <label style={{ fontSize: 13, color: "var(--gold)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Preis-Aufschlag (%)</label>
+        <input data-testid="markup-input" type="number" step="0.5" value={s.markup_percent} onChange={(e) => setS({ ...s, markup_percent: e.target.value })} style={{ width: "100%", marginTop: 8 }} />
+        <div style={{ color: "var(--muted)", fontSize: 12, marginTop: 6 }}>z. B. 20 = +20 % auf jeden Fahrzeugpreis (falls kein eigener Preis gesetzt ist).</div>
+
+        <label style={{ fontSize: 13, color: "var(--gold)", textTransform: "uppercase", letterSpacing: "0.05em", display: "block", marginTop: 20 }}>Runden auf (€)</label>
+        <input data-testid="round-input" type="number" value={s.round_to} onChange={(e) => setS({ ...s, round_to: e.target.value })} style={{ width: "100%", marginTop: 8 }} />
+
+        <button className="btn-gold" data-testid="save-settings-btn" onClick={save} style={{ marginTop: 22, width: "100%" }}>{saved ? "Gespeichert ✓" : "Speichern"}</button>
+      </div>
+    </div>
+  );
+}
+
+function Admin() {
+  const [tab, setTab] = useState("dashboard");
+  const [status, setStatus] = useState(null);
+  const load = () => axios.get(`${API}/sync/status`).then((r) => setStatus(r.data));
+  useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []);
+  const onSync = async () => { await axios.post(`${API}/sync`); setTimeout(load, 2000); };
+
+  const ls = status?.last_sync || {};
+  return (
+    <div style={{ maxWidth: 1080, margin: "0 auto", padding: "36px 22px 80px" }}>
+      <h1 className="font-head" style={{ fontSize: 30, fontWeight: 700 }}>ADMIN <span className="gold-text">PORTAL</span></h1>
+      <div className="gold-line" style={{ width: 90, margin: "10px 0 26px" }} />
+      <AdminNav tab={tab} setTab={setTab} />
+
+      {tab === "dashboard" && (
+        <div className="fade-in">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 }}>
+            <StatCard label="Sichtbar" value={status?.visible_cars ?? "—"} accent="var(--gold-bright)" />
+            <StatCard label="Gesamt aktiv" value={status?.active_cars ?? "—"} />
+            <StatCard label="Letzter Status" value={ls.status === "success" ? "✓ OK" : ls.status || "—"} accent={ls.status === "success" ? "#5bd18a" : "#e05f5f"} />
+            <StatCard label="Neu / Entfernt" value={`${ls.added ?? 0} / ${ls.removed ?? 0}`} />
+          </div>
+          <div style={{ marginTop: 22, color: "var(--muted)", fontSize: 14 }} className="spec-chip">
+            <div style={{ padding: 4 }}>
+              <b style={{ color: "var(--silver)" }}>Automatischer Import:</b> täglich um <b style={{ color: "var(--gold-bright)" }}>10:00, 15:00 & 21:00 Uhr</b> (deutsche Zeit).<br />
+              {ls.finished_at && <>Letzter Import: {new Date(ls.finished_at).toLocaleString("de-DE")} · Dauer {ls.duration_sec}s · {ls.plates_blurred ?? 0} Kennzeichen verpixelt.</>}
+            </div>
+          </div>
+        </div>
+      )}
+      {tab === "import" && <ImportPanel status={status} onSync={onSync} />}
+      {tab === "cars" && <CarsPanel />}
+      {tab === "logs" && <LogsPanel />}
+      {tab === "settings" && <SettingsPanel />}
+    </div>
+  );
+}
+
+function App() {
+  return (
+    <div className="App grain">
+      <BrowserRouter>
+        <Header />
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/fahrzeug/:adId" element={<CarDetail />} />
+          <Route path="/admin" element={<Admin />} />
+        </Routes>
+      </BrowserRouter>
+    </div>
+  );
+}
+
+export default App;
