@@ -12,10 +12,12 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - **Backend** FastAPI + MongoDB + APScheduler (Cron 10/15/21 Europe/Berlin)
 - **Scraper** Playwright (echter Chromium + Xvfb via pyvirtualdisplay + stealth) umgeht Akamai-Bot-Schutz
   auf home.mobile.de. Parser: BeautifulSoup. Browser in /app/.pw-browsers (persistent).
-- **Bildbearbeitung** (Open-Source, kostenlos): Pillow + OpenCV
-  - Oberer Marken-Balken deckt fremdes Karimpour-Logo/Text/www-Wasserzeichen ab
-  - MR-Logo (kreisförmig) oben rechts
-  - Kennzeichen-Erkennung (Haar-Cascade, konservativ, max 2/Bild) + Gaussian-Blur
+- **Bildbearbeitung — KI (Open-Source, kostenlos)** ai_clean.py:
+  - **EAST** Deep-Learning-Texterkennung (OpenCV DNN, east.pb) findet fremde Texte/„www."/Kennzeichen-Werbung
+  - **Inpainting** (cv2.inpaint TELEA) entfernt sie sauber OHNE schwarze Balken (Hintergrund/Wand bleibt natürlich)
+  - Feste Inpaint-Zonen oben-links (fremdes Grafik-Logo/Pferd) + oben-mitte (www-Wasserzeichen)
+  - Kennzeichen zusätzlich via Haar-Cascade + EU-Blau-Streifen
+  - MR-Logo (kreisförmig) oben rechts, dezent
 - **Frontend** React (Schwarz/Gold, Oswald/Barlow Fonts)
 
 ## Implementiert (Stand: Juni 2026)

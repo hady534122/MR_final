@@ -81,3 +81,5 @@ memory/test_credentials.md
 # Mobile development
 android-sdk/.pw-browsers/chromium_headless_shell-1228/chrome-linux/headless_shell
 .pw-browsers/chromium-1228/chrome-linux/chrome
+backend/assets/east.pb
+.pw-browsers/chromium_headless_shell-1228/chrome-linux/headless_shell

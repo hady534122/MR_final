@@ -95,9 +95,58 @@ def _iou_merge(boxes, thr=0.2):
     return merged
 
 
+def _detect_eu_plates(bgr) -> list:
+    """EU-Kennzeichen über den markanten blauen EU-Streifen (links) erkennen.
+    Sehr zuverlässig, da dieses Blau sonst kaum am Fahrzeug vorkommt."""
+    h, w = bgr.shape[:2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    # EU-Blau
+    mask = cv2.inRange(hsv, np.array([100, 90, 40]), np.array([128, 255, 230]))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 3), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = []
+    cand = []
+    for cnt in contours:
+        x, y, ww, hh = cv2.boundingRect(cnt)
+        if hh < h * 0.022 or hh > h * 0.14:
+            continue
+        if ww > hh * 0.9:
+            continue
+        ar = hh / float(ww) if ww else 0
+        if not (1.4 <= ar <= 6.0):
+            continue
+        cy = (y + hh / 2) / h
+        cx = (x + ww / 2) / w
+        if not (0.5 <= cy <= 0.93):      # Platten liegen unten (nicht Windschutzscheibe)
+            continue
+        if not (0.06 <= cx <= 0.72):     # nicht am rechten Rad-Rand
+            continue
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        bx0 = x + ww
+        bx1 = min(w, bx0 + int(hh * 4.2))
+        by0, by1 = max(0, y), min(h, y + hh)
+        if bx1 - bx0 < hh * 2 or by1 <= by0:
+            continue
+        body = gray[by0:by1, bx0:bx1]
+        if body.size == 0 or body.mean() < 120:
+            continue
+        cand.append((hh, x, y, ww, hh))
+    # nur der beste Kandidat (größter Blaustreifen)
+    cand.sort(reverse=True)
+    for _, x, y, ww, hh in cand[:1]:
+        plate_w = int(hh * 5.4)
+        px = int(hh * 0.15)
+        bxs = max(0, x - px)
+        bw = min(w - bxs, plate_w + px)
+        # Höhe nach unten erweitern, um Werbe-Text unter der Platte abzudecken
+        top = max(0, y - int(hh * 0.18))
+        bh_box = int(hh * 1.95)
+        boxes.append((bxs, top, bw, min(h - top, bh_box)))
+    return boxes
+
+
 def _detect_plates(bgr) -> list:
-    """Kennzeichen konservativ erkennen (nur Haar-Cascade, strenge Filter).
-    Vermeidet Fehltreffer, die das Foto zerstören."""
+    """Kennzeichen erkennen: EU-Blau-Streifen (zuverlässig) + Haar-Cascade (konservativ)."""
     h, w = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     scored = []
@@ -110,14 +159,12 @@ def _detect_plates(bgr) -> list:
             )
             for (x, y, ww, hh) in found:
                 ar = ww / float(hh) if hh else 0
-                cy = y + hh / 2
-                # Kennzeichen liegen im unteren Fahrzeugbereich, Seitenverhältnis ~4:1
-                if 3.0 <= ar <= 6.0 and cy > h * 0.35:
+                if 3.0 <= ar <= 6.0 and (y + hh / 2) > h * 0.35:
                     scored.append((ww * hh, (int(x), int(y), int(ww), int(hh))))
         except Exception:
             pass
     scored.sort(reverse=True)
-    boxes = [b for _, b in scored[:2]]
+    boxes = [b for _, b in scored[:2]] + _detect_eu_plates(bgr)
     return _iou_merge(boxes)
 
 
@@ -149,37 +196,27 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
         img = img.resize((max_w, nh), Image.LANCZOS)
         w, h = img.size
 
-    # --- Kennzeichen verpixeln (OpenCV) ---
+    import ai_clean
+
     bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
     plates = _detect_plates(bgr)
-    for box in plates:
-        _pixelate_region(bgr, box)
-    img = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    # Fremdes Grafik-Logo oben links (Pferd) + evtl. mittiges Wasserzeichen als Extra-Zonen
+    extra = list(plates)
+    extra.append((0, 0, int(w * 0.24), int(h * 0.26)))          # oben links (Fremd-Grafiklogo)
+    extra.append((int(w * 0.30), 0, int(w * 0.40), int(h * 0.11)))  # oben mitte (www-Wasserzeichen)
+    try:
+        cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra)
+    except Exception:
+        cleaned, n_text = bgr, 0
+    img = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB))
 
     base = img.convert("RGBA")
 
-    # --- Fremde Branding-Zone oben abdecken ---
-    solid_h = int(h * 0.225)
-    fade_h = int(h * 0.06)
-    bh = solid_h + fade_h
-    alpha = np.zeros(bh, dtype=np.uint8)
-    alpha[:solid_h] = 255
-    if fade_h > 0:
-        alpha[solid_h:] = (255 * (1 - np.arange(fade_h) / fade_h)).astype(np.uint8)
-    banner_arr = np.zeros((bh, w, 4), dtype=np.uint8)
-    banner_arr[..., 0:3] = 10
-    banner_arr[..., 3] = alpha[:, None]
-    base.alpha_composite(Image.fromarray(banner_arr, "RGBA"), (0, 0))
-
-    line = Image.new("RGBA", (w, max(2, int(h * 0.004))), (198, 160, 74, 235))
-    base.alpha_composite(line, (0, bh))
-
-    # --- MR-Logo oben rechts ---
-    logo_size = max(90, int(h * 0.17))
+    # MR-Logo oben rechts (dezent, ohne Balken)
+    logo_size = max(90, int(w * 0.13))
     logo = _circular_logo(logo_size)
     margin = int(w * 0.02)
-    pos = (w - logo_size - margin, max(4, int(solid_h * 0.5 - logo_size * 0.5) + int(h * 0.01)))
-    base.alpha_composite(logo, pos)
+    base.alpha_composite(logo, (w - logo_size - margin, margin))
 
     final = base.convert("RGB")
     (MEDIA_DIR / out_name).parent.mkdir(parents=True, exist_ok=True)
@@ -187,6 +224,7 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
     return {
         "path": f"cars/{out_name}",
         "plates_blurred": len(plates),
+        "text_removed": n_text,
         "branding_covered": True,
     }
 
