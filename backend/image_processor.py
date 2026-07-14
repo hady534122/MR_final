@@ -4,6 +4,7 @@
 Gibt Metadaten zur Nachvollziehbarkeit zurück."""
 import io
 import os
+import threading
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
@@ -21,24 +22,25 @@ _HEADERS = {
 }
 
 _logo_cache = None
-_cascades = None
+_cascade_local = threading.local()
 
 
 def _get_cascades():
-    global _cascades
-    if _cascades is None:
+    cascades = getattr(_cascade_local, "cascades", None)
+    if cascades is None:
         paths = [
             os.path.join(os.path.dirname(cv2.__file__), "data", "haarcascade_russian_plate_number.xml"),
             os.path.join(os.path.dirname(cv2.__file__), "data", "haarcascade_license_plate_rus_16stages.xml"),
             str(ROOT_DIR / "assets" / "haarcascade_russian_plate_number.xml"),
         ]
-        _cascades = []
+        cascades = []
         for p in paths:
             if os.path.exists(p):
                 c = cv2.CascadeClassifier(p)
                 if not c.empty():
-                    _cascades.append(c)
-    return _cascades
+                    cascades.append(c)
+        _cascade_local.cascades = cascades
+    return cascades
 
 
 def _circular_logo(size: int) -> Image.Image:

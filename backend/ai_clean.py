@@ -2,19 +2,22 @@
 Entfernt fremde Texte/Logos/Kennzeichen-Werbung sauber (ohne schwarze Balken)."""
 import os
 import cv2
+import threading
 import numpy as np
 from pathlib import Path
 
 ROOT = Path(__file__).parent
 EAST_PATH = ROOT / "assets" / "east.pb"
-_net = None
+_local = threading.local()
 
 
 def _get_net():
-    global _net
-    if _net is None:
-        _net = cv2.dnn.readNet(str(EAST_PATH))
-    return _net
+    """EAST-Netz pro Thread (thread-safe für parallele Verarbeitung)."""
+    net = getattr(_local, "net", None)
+    if net is None:
+        net = cv2.dnn.readNet(str(EAST_PATH))
+        _local.net = net
+    return net
 
 
 def _decode(scores, geometry, conf):
@@ -47,8 +50,8 @@ def detect_text_boxes(bgr, conf=0.5):
     H, W = bgr.shape[:2]
     newW = (W // 32) * 32 or 32
     newH = (H // 32) * 32 or 32
-    newW = min(newW, 800)
-    newH = min(newH, 800)
+    newW = min(newW, 640)
+    newH = min(newH, 640)
     rW, rH = W / float(newW), H / float(newH)
     blob = cv2.dnn.blobFromImage(bgr, 1.0, (newW, newH), (123.68, 116.78, 103.94), True, False)
     net = _get_net()

@@ -35,7 +35,8 @@ api_router = APIRouter(prefix="/api")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("mrautohaus")
 
-_executor = ThreadPoolExecutor(max_workers=1)
+_img_executor = ThreadPoolExecutor(max_workers=6)
+_quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 
@@ -122,7 +123,7 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
     try:
         loop = asyncio.get_event_loop()
         search_url = seller.get("search_url") or sid_resolver.build_search_url(seller["sid"])
-        cars, dealer = await loop.run_in_executor(_executor, scraper_mod.scrape, search_url, limit)
+        cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit)
         ev("info", f"{len(cars)} Fahrzeuge von Apify erhalten")
 
         current_ids = set()
@@ -141,14 +142,17 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
                 car_blocked = sum(1 for m in media if m.get("blocked"))
             else:
                 imgproc.delete_car_images(ad_id)
+                await _progress({"running": True,
+                                 "phase": f"Auto {i}/{len(cars)}: {car['title'][:34]} ({len(src_images)} Bilder)",
+                                 "current": i, "total": len(cars), "run_id": run_id, "trigger": trigger,
+                                 "seller": seller["name"], "events": events, "started_at": started.isoformat()})
+                # Alle Bilder eines Fahrzeugs PARALLEL verarbeiten
+                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True)
+                         for idx, url in enumerate(src_images)]
+                results = await asyncio.gather(*tasks) if tasks else []
                 media = []
                 car_plates = car_blocked = 0
-                for idx, url in enumerate(src_images):
-                    await _progress({"running": True,
-                                     "phase": f"Auto {i}/{len(cars)} · Bild {idx + 1}/{len(src_images)}: {car['title'][:30]}",
-                                     "current": i, "total": len(cars), "run_id": run_id, "trigger": trigger,
-                                     "seller": seller["name"], "events": events, "started_at": started.isoformat()})
-                    m = await loop.run_in_executor(_executor, imgproc.process_from_url, url, ad_id, idx, True)
+                for url, m in zip(src_images, results):
                     if m is None:
                         continue
                     if m.get("blocked"):
@@ -234,7 +238,7 @@ async def maybe_notify(seller_name, result, vehicles):
     subject = f"MR Autohaus Import [{result.get('status','?').upper()}] – {seller_name}: {result.get('added',0)} neu, {result.get('removed',0)} entfernt"
     html = notifier.build_import_html(seller_name, result, vehicles)
     loop = asyncio.get_event_loop()
-    res = await loop.run_in_executor(_executor, notifier.send_email, smtp, subject, html)
+    res = await loop.run_in_executor(_quick_executor, notifier.send_email, smtp, subject, html)
     await db.notifications.insert_one({
         "time": datetime.now(timezone.utc).isoformat(), "seller": seller_name,
         "subject": subject, "ok": res.get("ok"), "error": res.get("error"),
@@ -328,7 +332,7 @@ async def list_sellers():
 @api_router.post("/admin/sellers")
 async def add_seller(payload: SellerIn):
     loop = asyncio.get_event_loop()
-    sid = await loop.run_in_executor(_executor, sid_resolver.resolve_sid, payload.url)
+    sid = await loop.run_in_executor(_quick_executor, sid_resolver.resolve_sid, payload.url)
     if not sid:
         raise HTTPException(400, "Verkäufer-ID (sid) konnte aus der URL nicht ermittelt werden. Bitte mobile.de-Händler-URL prüfen.")
     seller = {
@@ -432,7 +436,7 @@ async def toggle_image(ad_id: str, idx: int, payload: ImageBlock):
         m["auto"] = False
         if not m.get("path") and m.get("source"):
             loop = asyncio.get_event_loop()
-            res = await loop.run_in_executor(_executor, imgproc.process_from_url, m["source"], ad_id, idx, False)
+            res = await loop.run_in_executor(_img_executor, imgproc.process_from_url, m["source"], ad_id, idx, False)
             if res and not res.get("blocked"):
                 m["path"] = res["path"]
                 m["plates"] = res.get("plates_blurred", 0)
@@ -503,7 +507,7 @@ async def test_smtp():
     if not smtp:
         raise HTTPException(400, "Keine SMTP-Konfiguration")
     loop = asyncio.get_event_loop()
-    res = await loop.run_in_executor(_executor, notifier.send_email, smtp,
+    res = await loop.run_in_executor(_quick_executor, notifier.send_email, smtp,
                                      "MR Autohaus – SMTP Test",
                                      "<p>Dies ist eine Test-Benachrichtigung von MR Autohaus. SMTP funktioniert! ✅</p>")
     await db.notifications.insert_one({"time": datetime.now(timezone.utc).isoformat(), "seller": "TEST",
@@ -527,7 +531,11 @@ async def get_logs(limit: int = 30):
 @api_router.get("/admin/progress")
 async def get_progress():
     p = await db.meta.find_one({"_id": "sync_progress"}, {"_id": 0})
-    return p or {"running": False}
+    running = _sync_lock.locked()
+    if not p:
+        return {"running": running}
+    p["running"] = running
+    return p
 
 
 @api_router.get("/sync/status")
@@ -570,6 +578,8 @@ scheduler = AsyncIOScheduler(timezone="Europe/Berlin")
 async def startup():
     await db.cars.create_index("ad_id", unique=True)
     await db.cars.create_index("seller_id")
+    # Alten/abgebrochenen Import-Status zurücksetzen
+    await db.meta.update_one({"_id": "sync_progress"}, {"$set": {"running": False, "phase": "Bereit"}}, upsert=True)
     if await db.sellers.count_documents({}) == 0:
         await db.sellers.insert_one({
             "id": str(uuid.uuid4())[:8], "name": DEFAULT_SELLER["name"],
