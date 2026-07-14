@@ -26,7 +26,7 @@ load_dotenv(ROOT_DIR / ".env")
 client = AsyncIOMotorClient(os.environ["MONGO_URL"])
 db = client[os.environ["DB_NAME"]]
 
-MEDIA_ROOT = ROOT_DIR / "media"
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", "/app/media"))
 MEDIA_ROOT.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="MR Autohaus Germany")

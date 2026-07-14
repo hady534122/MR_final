@@ -13,7 +13,9 @@ import httpx
 
 ROOT_DIR = Path(__file__).parent
 LOGO_PATH = ROOT_DIR / "assets" / "mr_logo.png"
-MEDIA_DIR = ROOT_DIR / "media" / "cars"
+# WICHTIG: außerhalb von /app/backend, sonst löst jeder Bild-Schreibvorgang
+# den Uvicorn-Hot-Reload aus und bricht den laufenden Import ab.
+MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/app/media/cars"))
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
 _HEADERS = {

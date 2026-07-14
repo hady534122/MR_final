@@ -73,7 +73,19 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - **Reset**: POST /api/admin/reset + Button "Alle Fahrzeuge löschen".
 - Scheduler: run_all_sellers 10/15/21.
 
-## Offener Punkt
+## Update 3 (P0-Fix: Import-Absturz durch Hot-Reload) — Juli 2026
+- **Ursache:** Bilder wurden nach `/app/backend/media/cars` gespeichert. Uvicorn läuft mit
+  `--reload` und Verzeichnis `/app/backend` → jeder Bild-Schreibvorgang löste einen
+  Server-Neustart aus und brach den laufenden Import mitten in der Verarbeitung ab.
+- **Fix:** Medien-Verzeichnis aus dem Reload-Ordner verschoben nach `/app/media/cars`.
+  - `image_processor.py`: `MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/app/media/cars"))`
+  - `server.py`: `MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", "/app/media"))` (StaticFiles-Mount `/api/media`)
+  - Vorhandene 11 Bilder migriert; `/app/backend/media` entfernt.
+- **Verifiziert (Backend-curl + Screenshot):** Test-Import (1 Auto) lief komplett durch,
+  Uvicorn-PID blieb konstant (KEIN Reload-Loop), 20 Bilder verarbeitet & über `/api/media`
+  ausgeliefert (HTTP 200). Öffentliche Galerie zeigt Fahrzeug korrekt.
+
+## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
   gezielt nachziehbar (Apify-Filter/vc-Parameter).
