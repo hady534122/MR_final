@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-import scraper as scraper_mod
+import apify_scraper as scraper_mod
 import image_processor as imgproc
 
 ROOT_DIR = Path(__file__).parent
@@ -35,6 +35,7 @@ logger = logging.getLogger("mrautohaus")
 
 _executor = ThreadPoolExecutor(max_workers=1)
 _sync_lock = asyncio.Lock()
+MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "15"))
 
 
 def _media(path):
@@ -116,17 +117,34 @@ async def run_sync(trigger="manual"):
                                  "trigger": trigger, "events": events, "started_at": started.isoformat()})
                 existing = await db.cars.find_one({"ad_id": ad_id})
 
-                processed = existing.get("processed_image_url") if existing else None
-                images = existing.get("images", []) if existing else []
-                need_img = (not existing) or existing.get("source_image_url") != car.get("source_image_url") or not existing.get("images")
-                if need_img and car.get("source_image_url"):
-                    meta = await loop.run_in_executor(_executor, imgproc.process_from_url, car["source_image_url"], ad_id, 0)
-                    if meta:
-                        processed = meta["path"]
-                        images = [meta["path"]]
-                        plates_total += meta.get("plates_blurred", 0)
-                        if meta.get("plates_blurred"):
-                            ev("plate", f"{meta['plates_blurred']} Kennzeichen verpixelt bei {car['title'][:35]}", ad_id=ad_id)
+                src_images = (car.get("source_images") or [])[:MAX_IMAGES]
+                if not src_images and car.get("source_image_url"):
+                    src_images = [car["source_image_url"]]
+
+                prev_src = existing.get("source_images", []) if existing else []
+                need_img = (not existing) or prev_src != src_images or not existing.get("images")
+
+                if need_img and src_images:
+                    imgproc.delete_car_images(ad_id)
+                    images = []
+                    car_plates = 0
+                    for idx, url in enumerate(src_images):
+                        await _progress({"running": True,
+                                         "phase": f"Bild {idx + 1}/{len(src_images)}: {car['title'][:32]}",
+                                         "current": i, "total": len(cars), "run_id": run_id,
+                                         "trigger": trigger, "events": events, "started_at": started.isoformat()})
+                        meta = await loop.run_in_executor(_executor, imgproc.process_from_url, url, ad_id, idx)
+                        if meta:
+                            images.append(meta["path"])
+                            car_plates += meta.get("plates_blurred", 0)
+                    processed = images[0] if images else None
+                    plates_total += car_plates
+                    if car_plates:
+                        ev("plate", f"{car_plates} Kennzeichen verpixelt bei {car['title'][:32]}", ad_id=ad_id)
+                    ev("info", f"{len(images)} Bilder bereinigt: {car['title'][:32]}", ad_id=ad_id)
+                else:
+                    processed = existing.get("processed_image_url")
+                    images = existing.get("images", [])
 
                 doc = {**car, "processed_image_url": processed, "images": images, "active": True,
                        "last_seen": started.isoformat(), "updated_at": started.isoformat()}

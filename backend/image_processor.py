@@ -199,15 +199,30 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
     import ai_clean
 
     bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    plates = _detect_plates(bgr)
-    # Fremdes Grafik-Logo oben links (Pferd) + evtl. mittiges Wasserzeichen als Extra-Zonen
-    extra = list(plates)
-    extra.append((0, 0, int(w * 0.24), int(h * 0.26)))          # oben links (Fremd-Grafiklogo)
-    extra.append((int(w * 0.30), 0, int(w * 0.40), int(h * 0.11)))  # oben mitte (www-Wasserzeichen)
+    # Nur feste obere Fremd-Zonen ins Inpainting (Text-Band regelt ai_clean selbst)
+    extra = [
+        (0, 0, int(w * 0.24), int(h * 0.26)),            # oben links (Fremd-Grafiklogo/Pferd)
+        (int(w * 0.30), 0, int(w * 0.40), int(h * 0.11)),  # oben mitte (www-Wasserzeichen)
+    ]
     try:
         cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra)
     except Exception:
         cleaned, n_text = bgr, 0
+
+    # Kennzeichen: verpixeln, aber nur kleine, plausible Boxen (Regel gegen Fehltreffer)
+    plate_count = 0
+    for (px, py, pw, ph) in _detect_plates(cleaned):
+        area = pw * ph
+        cy = (py + ph / 2) / h
+        if area > w * h * 0.03:      # zu groß -> Fehltreffer (Rad/Boden) verwerfen
+            continue
+        if pw > w * 0.30 or ph > h * 0.09:
+            continue
+        if not (0.55 <= cy <= 0.93):  # Kennzeichen liegen unten
+            continue
+        _pixelate_region(cleaned, (px, py, pw, ph))
+        plate_count += 1
+
     img = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB))
 
     base = img.convert("RGBA")
@@ -223,7 +238,7 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
     final.save(MEDIA_DIR / out_name, "JPEG", quality=88, optimize=True)
     return {
         "path": f"cars/{out_name}",
-        "plates_blurred": len(plates),
+        "plates_blurred": plate_count,
         "text_removed": n_text,
         "branding_covered": True,
     }

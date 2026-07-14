@@ -27,9 +27,12 @@ def test_get_cars(s):
     assert data["count"] >= 1
     car = data["cars"][0]
     for f in ["title", "price", "display_price", "display_price_raw",
-              "image", "first_registration", "mileage_km", "power_ps", "fuel", "ad_id"]:
+              "image", "gallery", "attributes",
+              "first_registration", "mileage_km", "power_ps", "fuel", "ad_id"]:
         assert f in car, f"Missing field {f}"
     assert car["hidden"] is False or car.get("hidden") is False
+    assert isinstance(car["gallery"], list) and len(car["gallery"]) >= 1
+    assert isinstance(car["attributes"], dict)
 
 
 def test_get_cars_filter_sort(s):
@@ -47,7 +50,10 @@ def test_get_single_car(s):
     ad_id = all_cars[0]["ad_id"]
     r = s.get(f"{API}/cars/{ad_id}", timeout=15)
     assert r.status_code == 200
-    assert r.json()["ad_id"] == ad_id
+    body = r.json()
+    assert body["ad_id"] == ad_id
+    assert isinstance(body.get("gallery"), list) and len(body["gallery"]) >= 1
+    assert isinstance(body.get("attributes"), dict)
 
 
 def test_get_car_404(s):

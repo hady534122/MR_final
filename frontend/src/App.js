@@ -156,6 +156,7 @@ function CarDetail() {
   const [car, setCar] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [active, setActive] = useState(0);
 
   useEffect(() => {
     axios.get(`${API}/cars/${adId}`).then((r) => { setCar(r.data); setLoading(false); })
@@ -177,14 +178,43 @@ function CarDetail() {
     ["Kraftstoff", car.fuel, Fuel],
   ].filter((s) => s[1]);
 
+  const gallery = (car.gallery && car.gallery.length ? car.gallery : [car.image]).filter(Boolean);
+  const mainImg = gallery[Math.min(active, gallery.length - 1)] || car.image;
+
+  const ATTR_LABELS = {
+    "Vehicle condition": "Zustand", "Category": "Kategorie", "Mileage": "Kilometerstand",
+    "Power": "Leistung", "Fuel": "Kraftstoff", "Transmission": "Getriebe",
+    "First Registration": "Erstzulassung", "Cubic Capacity": "Hubraum", "Colour": "Außenfarbe",
+    "Door Count": "Türen", "Emission Class": "Schadstoffklasse", "Emissions Sticker": "Umweltplakette",
+    "Drive type": "Antriebsart", "Model range": "Modellreihe", "Trim line": "Ausstattungslinie",
+    "Climatisation": "Klimatisierung", "Parking sensors": "Einparkhilfe", "Airbags": "Airbags",
+    "Interior Design": "Innenausstattung", "HU": "HU", "Seat Count": "Sitzplätze",
+    "Weight": "Gewicht", "Number of Vehicle Owners": "Fahrzeughalter", "Construction Year": "Baujahr",
+  };
+  const attrs = car.attributes || {};
+  const attrRows = Object.keys(attrs)
+    .filter((k) => attrs[k] && String(attrs[k]).length < 80)
+    .slice(0, 24);
+
   return (
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "28px 22px 80px" }} className="fade-in">
       <button className="btn-ghost" data-testid="back-btn" onClick={() => navigate("/")} style={{ display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 22 }}>
         <ArrowLeft size={16} /> Zurück
       </button>
       <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 30 }}>
-        <div style={{ borderRadius: 18, overflow: "hidden", border: "1px solid var(--border)", background: "#000" }}>
-          {car.image ? <img src={img(car.image)} alt={car.title} style={{ width: "100%", display: "block" }} data-testid="detail-image" /> : <div style={{ padding: 80, textAlign: "center", color: "var(--muted)" }}>Kein Bild</div>}
+        <div>
+          <div style={{ borderRadius: 18, overflow: "hidden", border: "1px solid var(--border)", background: "#000" }}>
+            {mainImg ? <img src={img(mainImg)} alt={car.title} style={{ width: "100%", display: "block" }} data-testid="detail-image" /> : <div style={{ padding: 80, textAlign: "center", color: "var(--muted)" }}>Kein Bild</div>}
+          </div>
+          {gallery.length > 1 && (
+            <div data-testid="detail-thumbs" style={{ display: "flex", gap: 8, marginTop: 10, overflowX: "auto", paddingBottom: 4 }}>
+              {gallery.map((g, i) => (
+                <img key={i} src={img(g)} alt="" data-testid={`thumb-${i}`} onClick={() => setActive(i)}
+                  style={{ width: 92, height: 68, objectFit: "cover", borderRadius: 8, cursor: "pointer", flexShrink: 0,
+                    border: i === active ? "2px solid var(--gold)" : "2px solid transparent", opacity: i === active ? 1 : 0.7 }} />
+              ))}
+            </div>
+          )}
         </div>
         <div>
           {car.is_new && <span className="badge-new">NEU</span>}
@@ -204,6 +234,21 @@ function CarDetail() {
           {car.condition_flags?.length > 0 && (
             <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
               {car.condition_flags.map((f) => <span key={f} className="spec-chip" style={{ padding: "6px 12px", fontSize: 13 }}>{f}</span>)}
+            </div>
+          )}
+
+          {attrRows.length > 0 && (
+            <div style={{ marginTop: 24 }}>
+              <h3 className="font-head" style={{ fontSize: 18, fontWeight: 600, marginBottom: 10 }}>TECHNISCHE <span className="gold-text">DATEN</span></h3>
+              <div data-testid="detail-specs" style={{ border: "1px solid var(--border)", borderRadius: 12, overflow: "hidden" }}>
+                {attrRows.map((k, i) => (
+                  <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "9px 14px", fontSize: 14,
+                    background: i % 2 ? "var(--bg-soft)" : "transparent" }}>
+                    <span style={{ color: "var(--muted)" }}>{ATTR_LABELS[k] || k}</span>
+                    <span style={{ fontWeight: 500, textAlign: "right" }}>{String(attrs[k])}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
