@@ -41,3 +41,20 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - GET /api/admin/cars, PATCH /api/admin/cars/{ad_id} (price_override, hidden)
 - GET /api/admin/logs, /api/admin/progress
 - GET /api/sync/status, POST /api/sync
+
+## Update (Apify + KI-Regeln + Galerie)
+- **Scraper: Apify** (apify_scraper.py, Actor 3x1t/mobile-de-scraper-ppr) statt Playwright.
+  Liefert ALLE Bilder pro Fahrzeug + volle Attribute. Token/Actor/SellerURL in .env.
+  Voll-Import: 18 Fahrzeuge × 10 Bilder (MAX_IMAGES_PER_CAR).
+- **KI-Regeln (ai_clean.py) gegen Fehler/Schlieren:**
+  1. Text-Inpainting NUR im oberen Marken-Band (top 27%) — nie mitten im Auto/Rad/Innenraum.
+  2. Zusätzliche Kennzeichen-Zone (unten-mittig, nur kleiner Text) inkl. 2×-Upscale-Pass für Halter-Werbetext.
+  3. Kennzeichen verpixeln nur klein & plausibel; große Boxen (Fehltreffer) werden verworfen.
+  4. Feste Inpaint-Zonen: oben-links (Fremd-Grafiklogo) + oben-mitte (www).
+- **Frontend Detailseite:** Galerie (Hauptbild + Thumbnails) + technische Daten-Tabelle (attributes, DE-Labels).
+- Getestet: iteration_2.json 10/10 Backend + alle Frontend-Flows.
+
+## Bekannte Grenze
+- Winziger, kontrastarmer Werbetext auf dem Kennzeichenhalter (v. a. Heckbilder) wird von freier KI
+  (EAST) nicht immer erkannt. Dominante Fremd-Branding-Zone wird zuverlässig entfernt.
+  Empfehlung P1: manuelles Retusche-Tool im Admin (Box ziehen -> inpainten) für perfekte Edge-Cases.
