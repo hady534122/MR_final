@@ -183,7 +183,7 @@ def _pixelate_region(bgr, box, pad=0.12):
     bgr[y0:y1, x0:x1] = blurred
 
 
-def process_image(image_bytes: bytes, out_name: str) -> dict | None:
+def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict | None:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
@@ -199,35 +199,35 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
     import ai_clean
 
     bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    # Nur feste obere Fremd-Zonen ins Inpainting (Text-Band regelt ai_clean selbst)
+
+    # Scanner: EAST einmal berechnen, Werbe-/Grafikbild erkennen
+    full_boxes = ai_clean.detect_text_boxes(bgr, conf=0.4)
+    scan_res = ai_clean.scan_image(bgr, full_boxes=full_boxes)
+    if scan and scan_res["block"]:
+        return {"blocked": True, "reason": scan_res["reason"],
+                "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
+
     extra = [
-        (0, 0, int(w * 0.24), int(h * 0.26)),            # oben links (Fremd-Grafiklogo/Pferd)
+        (0, 0, int(w * 0.24), int(h * 0.26)),              # oben links (Fremd-Grafiklogo)
         (int(w * 0.30), 0, int(w * 0.40), int(h * 0.11)),  # oben mitte (www-Wasserzeichen)
     ]
     try:
-        cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra)
+        cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra, full_boxes=full_boxes)
     except Exception:
         cleaned, n_text = bgr, 0
 
-    # Kennzeichen: verpixeln, aber nur kleine, plausible Boxen (Regel gegen Fehltreffer)
     plate_count = 0
     for (px, py, pw, ph) in _detect_plates(cleaned):
         area = pw * ph
         cy = (py + ph / 2) / h
-        if area > w * h * 0.03:      # zu groß -> Fehltreffer (Rad/Boden) verwerfen
+        if area > w * h * 0.03 or pw > w * 0.30 or ph > h * 0.09:
             continue
-        if pw > w * 0.30 or ph > h * 0.09:
-            continue
-        if not (0.55 <= cy <= 0.93):  # Kennzeichen liegen unten
+        if not (0.55 <= cy <= 0.93):
             continue
         _pixelate_region(cleaned, (px, py, pw, ph))
         plate_count += 1
 
-    img = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB))
-
-    base = img.convert("RGBA")
-
-    # MR-Logo oben rechts (dezent, ohne Balken)
+    base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
     logo_size = max(90, int(w * 0.13))
     logo = _circular_logo(logo_size)
     margin = int(w * 0.02)
@@ -237,18 +237,19 @@ def process_image(image_bytes: bytes, out_name: str) -> dict | None:
     (MEDIA_DIR / out_name).parent.mkdir(parents=True, exist_ok=True)
     final.save(MEDIA_DIR / out_name, "JPEG", quality=88, optimize=True)
     return {
+        "blocked": False,
         "path": f"cars/{out_name}",
         "plates_blurred": plate_count,
         "text_removed": n_text,
-        "branding_covered": True,
+        "text_area": scan_res["text_area"],
     }
 
 
-def process_from_url(url: str, ad_id: str, idx: int = 0) -> dict | None:
+def process_from_url(url: str, ad_id: str, idx: int = 0, scan: bool = True) -> dict | None:
     data = download_image(url)
     if not data:
         return None
-    return process_image(data, f"{ad_id}_{idx}.jpg")
+    return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan)
 
 
 def delete_car_images(ad_id: str):

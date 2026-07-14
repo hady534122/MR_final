@@ -66,14 +66,39 @@ def detect_text_boxes(bgr, conf=0.5):
     return out
 
 
-def ai_clean(bgr, extra_boxes=None, top_frac=0.27):
+def scan_image(bgr, full_boxes=None):
+    """Scanner: erkennt Werbe-/Grafikbilder (viel Text über die ganze Fläche) → sperren."""
+    H, W = bgr.shape[:2]
+    boxes = full_boxes if full_boxes is not None else detect_text_boxes(bgr, conf=0.4)
+    m = np.zeros((H, W), dtype=np.uint8)
+    thirds = set()
+    footer = False
+    for (x, y, w, h) in boxes:
+        cv2.rectangle(m, (x, y), (x + w, y + h), 1, -1)
+        cy = (y + h / 2) / H
+        thirds.add(0 if cy < 0.33 else (1 if cy < 0.66 else 2))
+        if w > 0.40 * W and cy > 0.85:
+            footer = True
+    area = float(m.sum()) / (H * W)
+    n = len(boxes)
+    block = area >= 0.09 or (area >= 0.06 and n >= 25) or (footer and area >= 0.05 and len(thirds) == 3)
+    return {
+        "block": block,
+        "reason": "Werbe-/Grafikbild erkannt" if block else None,
+        "text_area": round(area, 3),
+        "text_boxes": n,
+    }
+
+
+def ai_clean(bgr, extra_boxes=None, top_frac=0.27, full_boxes=None):
     """Entfernt fremde Texte per Inpainting — NUR im oberen Marken-Band (top_frac).
     Mitten im Fahrzeug (Rad, Motor, Innenraum) wird NICHT bereinigt (vermeidet Schlieren)."""
     H, W = bgr.shape[:2]
     band = int(H * top_frac)
     mask = np.zeros((H, W), dtype=np.uint8)
     n = 0
-    for (x, y, w, h) in detect_text_boxes(bgr):
+    boxes = full_boxes if full_boxes is not None else detect_text_boxes(bgr)
+    for (x, y, w, h) in boxes:
         cy = y + h / 2
         cx = x + w / 2
         in_top = cy <= band

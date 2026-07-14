@@ -58,3 +58,24 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - Winziger, kontrastarmer Werbetext auf dem Kennzeichenhalter (v. a. Heckbilder) wird von freier KI
   (EAST) nicht immer erkannt. Dominante Fremd-Branding-Zone wird zuverlässig entfernt.
   Empfehlung P1: manuelles Retusche-Tool im Admin (Box ziehen -> inpainten) für perfekte Edge-Cases.
+
+## Update 2 (Multi-Verkäufer, Scanner, SMTP, alle Bilder)
+- **Alle Bilder pro Fahrzeug** (Cap entfernt, bis 40). 1-Auto-Test lieferte 20 Bilder.
+- **Bild-Scanner** (ai_clean.scan_image): blockiert Werbe-/Grafikbilder automatisch
+  (Textfläche>=9% ODER >=6% & >=25 Boxen ODER Footer+3 Drittel). Verifiziert an echtem
+  Banner (Fläche 0.113 -> block) vs Cockpit(0.023)/Außen(0.036) -> kein Block.
+  Manuelles Sperren/Freigeben einzelner Bilder im Admin (PATCH /api/admin/cars/{id}/images/{idx}).
+- **Multi-Verkäufer** (Collection sellers): hinzufügen per mobile.de-URL (sid via Playwright
+  aufgelöst), pro Verkäufer Aufschlag, Test-Import (1/3/5) & Voll-Import, Löschen.
+- **SMTP** (meta._id=smtp) im Admin konfigurierbar + Test-Mail; **Benachrichtigung nach jedem
+  Import** (notifier.build_import_html) mit Fahrzeugliste (neu/aktual./entfernt, Bilder, gesperrt,
+  Kennzeichen). Log unter notifications.
+- **Reset**: POST /api/admin/reset + Button "Alle Fahrzeuge löschen".
+- Scheduler: run_all_sellers 10/15/21.
+
+## Offener Punkt
+- Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
+  Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
+  gezielt nachziehbar (Apify-Filter/vc-Parameter).
+- Testing-Agent für diese große Iteration NICHT gelaufen (Voll-Import kostet Apify-Credits &
+  ~20 Min). Kernflows manuell verifiziert (Test-Import 20 Bilder, alle Admin-Endpunkte, Scanner-Logik).

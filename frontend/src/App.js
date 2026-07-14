@@ -290,13 +290,14 @@ const EVENT_STYLE = {
   added: { c: "#5bd18a", l: "Hinzugefügt" },
   removed: { c: "#e07a5f", l: "Entfernt" },
   plate: { c: "#e8c874", l: "Kennzeichen" },
+  block: { c: "#e0a15f", l: "Bild gesperrt" },
   error: { c: "#e05f5f", l: "Fehler" },
   success: { c: "#5bd18a", l: "Erfolg" },
   info: { c: "#8ab4f8", l: "Info" },
 };
 
 function AdminNav({ tab, setTab }) {
-  const tabs = [["dashboard", "Dashboard"], ["cars", "Fahrzeuge"], ["import", "Import"], ["logs", "Verlauf"], ["settings", "Einstellungen"]];
+  const tabs = [["dashboard", "Dashboard"], ["sellers", "Verkäufer"], ["cars", "Fahrzeuge"], ["import", "Import"], ["logs", "Verlauf"], ["smtp", "E-Mail"], ["settings", "Einstellungen"]];
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28, borderBottom: "1px solid var(--border)", paddingBottom: 14 }}>
       {tabs.map(([k, l]) => (
@@ -373,6 +374,7 @@ function ImportPanel({ status, onSync }) {
 
 function CarsPanel() {
   const [cars, setCars] = useState([]);
+  const [open, setOpen] = useState(null);
   const load = () => axios.get(`${API}/admin/cars`).then((r) => setCars(r.data.cars));
   useEffect(() => { load(); }, []);
 
@@ -384,25 +386,162 @@ function CarsPanel() {
     await axios.patch(`${API}/admin/cars/${ad_id}`, { hidden });
     load();
   };
+  const toggleImage = async (ad_id, idx, blocked) => {
+    await axios.patch(`${API}/admin/cars/${ad_id}/images/${idx}`, { blocked });
+    load();
+  };
 
   return (
     <div className="fade-in" data-testid="admin-cars-panel">
-      <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 14 }}>Eigenen Preis überschreiben (leer = automatischer Aufschlag) · Fahrzeug aus-/einblenden.</div>
+      <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 14 }}>Preis überschreiben (leer = Aufschlag) · aus-/einblenden · „Bilder" öffnen zum Sperren/Freigeben einzelner Bilder.</div>
       <div style={{ display: "grid", gap: 12 }}>
         {cars.map((c) => (
-          <div key={c.ad_id} className="spec-chip" style={{ display: "flex", gap: 16, alignItems: "center", padding: 12, flexWrap: "wrap", opacity: c.hidden ? 0.55 : 1 }}>
-            <img src={img(c.image)} alt="" style={{ width: 90, height: 66, objectFit: "cover", borderRadius: 8, background: "#000" }} />
-            <div style={{ flex: 1, minWidth: 180 }}>
-              <div className="font-head" style={{ fontWeight: 600, fontSize: 15 }}>{c.title}</div>
-              <div style={{ color: "var(--muted)", fontSize: 12 }}>Original: {c.price_raw} · Anzeige: <span style={{ color: "var(--gold-bright)" }}>{c.display_price_raw}</span></div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div key={c.ad_id} className="spec-chip" style={{ padding: 12, opacity: c.hidden ? 0.6 : 1 }}>
+            <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+              <img src={img(c.image)} alt="" style={{ width: 90, height: 66, objectFit: "cover", borderRadius: 8, background: "#000" }} />
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div className="font-head" style={{ fontWeight: 600, fontSize: 15 }}>{c.title}</div>
+                <div style={{ color: "var(--muted)", fontSize: 12 }}>{c.seller_name} · Original: {c.price_raw} · Anzeige: <span style={{ color: "var(--gold-bright)" }}>{c.display_price_raw}</span> · {c.gallery?.length || 0} Bilder</div>
+              </div>
               <input data-testid={`price-input-${c.ad_id}`} type="number" placeholder="Eigener €" defaultValue={c.price_override || ""} style={{ width: 120 }}
                 onBlur={(e) => setPrice(c.ad_id, e.target.value)} />
+              <button className="btn-ghost" data-testid={`images-btn-${c.ad_id}`} onClick={() => setOpen(open === c.ad_id ? null : c.ad_id)} style={{ padding: "8px 14px", fontSize: 12 }}>Bilder ({c.media_public?.length || 0})</button>
+              <button className={c.hidden ? "btn-gold" : "btn-ghost"} data-testid={`toggle-hidden-${c.ad_id}`} onClick={() => toggleHidden(c.ad_id, !c.hidden)} style={{ padding: "8px 14px", fontSize: 12 }}>
+                {c.hidden ? "Einblenden" : "Ausblenden"}
+              </button>
             </div>
-            <button className={c.hidden ? "btn-gold" : "btn-ghost"} data-testid={`toggle-hidden-${c.ad_id}`} onClick={() => toggleHidden(c.ad_id, !c.hidden)} style={{ padding: "8px 14px", fontSize: 12 }}>
-              {c.hidden ? "Einblenden" : "Ausblenden"}
-            </button>
+            {open === c.ad_id && (
+              <div data-testid={`image-manager-${c.ad_id}`} style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 12, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 10 }}>
+                {(c.media_public || []).map((m) => (
+                  <div key={m.idx} style={{ position: "relative", borderRadius: 8, overflow: "hidden", border: m.blocked ? "2px solid #e05f5f" : "2px solid transparent" }}>
+                    {m.url ? <img src={img(m.url)} alt="" style={{ width: "100%", height: 90, objectFit: "cover", filter: m.blocked ? "grayscale(1) brightness(0.5)" : "none" }} />
+                      : <div style={{ height: 90, display: "grid", placeItems: "center", background: "#1a1a1a", color: "#e05f5f", fontSize: 11, textAlign: "center", padding: 4 }}>Gesperrt<br />(Werbebild)</div>}
+                    <button data-testid={`img-block-${c.ad_id}-${m.idx}`} onClick={() => toggleImage(c.ad_id, m.idx, !m.blocked)}
+                      style={{ position: "absolute", bottom: 4, left: 4, right: 4, fontSize: 10, padding: "3px 0", borderRadius: 6, border: "none", cursor: "pointer",
+                        background: m.blocked ? "var(--gold)" : "rgba(0,0,0,0.7)", color: m.blocked ? "#1a1400" : "#fff" }}>
+                      {m.blocked ? "Freigeben" : "Sperren"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SellersPanel({ status }) {
+  const [sellers, setSellers] = useState([]);
+  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100 });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const load = () => axios.get(`${API}/admin/sellers`).then((r) => setSellers(r.data.sellers));
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+
+  const add = async () => {
+    if (!form.name || !form.url) { setMsg("Name und URL erforderlich"); return; }
+    setBusy(true); setMsg("Verkäufer wird geprüft…");
+    try {
+      await axios.post(`${API}/admin/sellers`, { ...form, markup_percent: parseFloat(form.markup_percent), round_to: parseInt(form.round_to) });
+      setForm({ name: "", url: "", markup_percent: 0, round_to: 100 }); setMsg("Verkäufer hinzugefügt ✓"); load();
+    } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
+    setBusy(false);
+  };
+  const saveMarkup = async (id, markup, round_to) => { await axios.put(`${API}/admin/sellers/${id}`, { markup_percent: parseFloat(markup), round_to: parseInt(round_to) }); load(); };
+  const del = async (id) => { if (window.confirm("Verkäufer + zugehörige Fahrzeuge löschen?")) { await axios.delete(`${API}/admin/sellers/${id}`); load(); } };
+  const runImport = async (id, limit) => { await axios.post(`${API}/admin/sellers/${id}/sync${limit ? `?limit=${limit}` : ""}`); setMsg(`${limit ? "Test-" : "Voll-"}Import gestartet…`); };
+
+  const running = status?.running;
+  return (
+    <div className="fade-in" data-testid="admin-sellers-panel">
+      <div className="spec-chip" style={{ padding: 20, marginBottom: 20 }}>
+        <div className="font-head" style={{ fontSize: 18, fontWeight: 600, marginBottom: 10 }}>Neuen Verkäufer verbinden</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1.2fr 2fr 0.8fr 0.8fr auto", gap: 10, alignItems: "end", flexWrap: "wrap" }}>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Name</label><input data-testid="seller-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ width: "100%" }} placeholder="Autohaus XY" /></div>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>mobile.de Händler-URL</label><input data-testid="seller-url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} style={{ width: "100%" }} placeholder="https://home.mobile.de/NAME" /></div>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Aufschlag %</label><input data-testid="seller-markup" type="number" value={form.markup_percent} onChange={(e) => setForm({ ...form, markup_percent: e.target.value })} style={{ width: "100%" }} /></div>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Runden €</label><input type="number" value={form.round_to} onChange={(e) => setForm({ ...form, round_to: e.target.value })} style={{ width: "100%" }} /></div>
+          <button className="btn-gold" data-testid="seller-add-btn" onClick={add} disabled={busy} style={{ padding: "10px 18px" }}>Hinzufügen</button>
+        </div>
+        {msg && <div style={{ marginTop: 10, fontSize: 13, color: "var(--gold-bright)" }}>{msg}</div>}
+      </div>
+
+      <div style={{ display: "grid", gap: 12 }}>
+        {sellers.map((s) => (
+          <div key={s.id} className="spec-chip" data-testid={`seller-${s.id}`} style={{ padding: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+              <div>
+                <div className="font-head" style={{ fontWeight: 700, fontSize: 16 }}>{s.name} <span style={{ color: "var(--muted)", fontSize: 12 }}>· {s.car_count} Fahrzeuge · sid {s.sid}</span></div>
+                <div style={{ color: "var(--muted)", fontSize: 12 }}>{s.input_url}</div>
+                {s.last_sync && <div style={{ fontSize: 12, color: s.last_sync.status === "success" ? "#5bd18a" : "#e05f5f" }}>Letzter Import: {s.last_sync.status} · {s.last_sync.added ?? 0} neu, {s.last_sync.removed ?? 0} entfernt</div>}
+              </div>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ fontSize: 11, color: "var(--muted)" }}>Aufschlag</span>
+                <input data-testid={`seller-markup-${s.id}`} type="number" defaultValue={s.markup_percent} style={{ width: 70 }}
+                  onBlur={(e) => saveMarkup(s.id, e.target.value, s.round_to)} /> %
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              {[1, 3, 5].map((n) => (
+                <button key={n} className="btn-ghost" data-testid={`seller-test-${s.id}-${n}`} disabled={running} onClick={() => runImport(s.id, n)} style={{ padding: "7px 14px", fontSize: 12 }}>Test {n}</button>
+              ))}
+              <button className="btn-gold" data-testid={`seller-full-${s.id}`} disabled={running} onClick={() => runImport(s.id, null)} style={{ padding: "7px 16px", fontSize: 12 }}>Voll-Import</button>
+              <button className="btn-ghost" data-testid={`seller-del-${s.id}`} onClick={() => del(s.id)} style={{ padding: "7px 14px", fontSize: 12, color: "#e05f5f", borderColor: "#e05f5f" }}>Löschen</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SmtpPanel() {
+  const [s, setS] = useState(null);
+  const [notifs, setNotifs] = useState([]);
+  const [msg, setMsg] = useState("");
+  const load = () => { axios.get(`${API}/admin/smtp`).then((r) => setS(r.data)); axios.get(`${API}/admin/notifications`).then((r) => setNotifs(r.data.notifications)); };
+  useEffect(() => { load(); }, []);
+  const save = async () => { await axios.put(`${API}/admin/smtp`, s); setMsg("Gespeichert ✓"); setTimeout(() => setMsg(""), 2000); };
+  const test = async () => { setMsg("Test-Mail wird gesendet…"); const r = await axios.post(`${API}/admin/smtp/test`); setMsg(r.data.ok ? "Test-Mail gesendet ✓" : `Fehler: ${r.data.error}`); load(); };
+  if (!s) return <div className="spinner" />;
+  const F = (k, label, type = "text") => (
+    <div><label style={{ fontSize: 12, color: "var(--gold)" }}>{label}</label>
+      <input data-testid={`smtp-${k}`} type={type} value={s[k] ?? ""} onChange={(e) => setS({ ...s, [k]: e.target.value })} style={{ width: "100%", marginTop: 4 }} /></div>
+  );
+  return (
+    <div className="fade-in" data-testid="admin-smtp-panel" style={{ maxWidth: 640 }}>
+      <div className="spec-chip" style={{ padding: 24 }}>
+        <div className="font-head" style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>SMTP / E-Mail-Benachrichtigung</div>
+        <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 16 }}>Nach jedem Import bekommst du eine E-Mail mit Bericht (was neu/entfernt/bearbeitet wurde).</div>
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+          {F("host", "SMTP-Host")}{F("port", "Port", "number")}
+          {F("username", "Benutzername")}{F("password", "Passwort", "password")}
+          {F("from_email", "Absender-E-Mail")}{F("to_emails", "Empfänger (Komma-getrennt)")}
+        </div>
+        <div style={{ display: "flex", gap: 16, marginTop: 14, alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 14 }}>
+            <input data-testid="smtp-enabled" type="checkbox" checked={!!s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} /> Benachrichtigungen aktiv
+          </label>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 14 }}>
+            <input type="checkbox" checked={s.use_tls !== false} onChange={(e) => setS({ ...s, use_tls: e.target.checked })} /> STARTTLS
+          </label>
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+          <button className="btn-gold" data-testid="smtp-save-btn" onClick={save}>Speichern</button>
+          <button className="btn-ghost" data-testid="smtp-test-btn" onClick={test}>Test-Mail senden</button>
+        </div>
+        {msg && <div style={{ marginTop: 12, color: "var(--gold-bright)", fontSize: 13 }}>{msg}</div>}
+      </div>
+      <div className="spec-chip" style={{ padding: 16, marginTop: 16 }}>
+        <div className="font-head" style={{ fontWeight: 600, marginBottom: 8 }}>Letzte Benachrichtigungen</div>
+        {notifs.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13 }}>Noch keine.</div>}
+        {notifs.map((n, i) => (
+          <div key={i} style={{ fontSize: 12, padding: "5px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", display: "flex", gap: 10 }}>
+            <span style={{ color: n.ok ? "#5bd18a" : "#e05f5f" }}>{n.ok ? "✓" : "✗"}</span>
+            <span style={{ color: "var(--muted)" }}>{new Date(n.time).toLocaleString("de-DE")}</span>
+            <span>{n.subject}</span>{n.error && <span style={{ color: "#e05f5f" }}>{n.error}</span>}
           </div>
         ))}
       </div>
@@ -490,20 +629,27 @@ function Admin() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 }}>
             <StatCard label="Sichtbar" value={status?.visible_cars ?? "—"} accent="var(--gold-bright)" />
             <StatCard label="Gesamt aktiv" value={status?.active_cars ?? "—"} />
-            <StatCard label="Letzter Status" value={ls.status === "success" ? "✓ OK" : ls.status || "—"} accent={ls.status === "success" ? "#5bd18a" : "#e05f5f"} />
+            <StatCard label="Verkäufer" value={status?.sellers ?? "—"} />
             <StatCard label="Neu / Entfernt" value={`${ls.added ?? 0} / ${ls.removed ?? 0}`} />
           </div>
           <div style={{ marginTop: 22, color: "var(--muted)", fontSize: 14 }} className="spec-chip">
             <div style={{ padding: 4 }}>
               <b style={{ color: "var(--silver)" }}>Automatischer Import:</b> täglich um <b style={{ color: "var(--gold-bright)" }}>10:00, 15:00 & 21:00 Uhr</b> (deutsche Zeit).<br />
-              {ls.finished_at && <>Letzter Import: {new Date(ls.finished_at).toLocaleString("de-DE")} · Dauer {ls.duration_sec}s · {ls.plates_blurred ?? 0} Kennzeichen verpixelt.</>}
+              {ls.finished_at && <>Letzter Import: {new Date(ls.finished_at).toLocaleString("de-DE")} · Dauer {ls.duration_sec}s · {ls.plates_blurred ?? 0} Kennzeichen · {ls.blocked_images ?? 0} Bilder gesperrt.</>}
             </div>
           </div>
+          <button className="btn-ghost" data-testid="reset-cars-btn" onClick={async () => {
+            if (window.confirm("Wirklich ALLE importierten Fahrzeuge löschen? (Verkäufer bleiben erhalten)")) {
+              await axios.post(`${API}/admin/reset`); load();
+            }
+          }} style={{ marginTop: 16, color: "#e05f5f", borderColor: "#e05f5f" }}>Alle Fahrzeuge löschen</button>
         </div>
       )}
+      {tab === "sellers" && <SellersPanel status={status} />}
       {tab === "import" && <ImportPanel status={status} onSync={onSync} />}
       {tab === "cars" && <CarsPanel />}
       {tab === "logs" && <LogsPanel />}
+      {tab === "smtp" && <SmtpPanel />}
       {tab === "settings" && <SettingsPanel />}
     </div>
   );

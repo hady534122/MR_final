@@ -17,6 +17,8 @@ from apscheduler.triggers.cron import CronTrigger
 
 import apify_scraper as scraper_mod
 import image_processor as imgproc
+import scraper as sid_resolver
+import notifier
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -35,7 +37,13 @@ logger = logging.getLogger("mrautohaus")
 
 _executor = ThreadPoolExecutor(max_workers=1)
 _sync_lock = asyncio.Lock()
-MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "15"))
+MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
+
+DEFAULT_SELLER = {
+    "name": "Karimpour Autohandel",
+    "input_url": "https://home.mobile.de/KARIMPOURAUTOHANDEL",
+    "sid": "35340088",
+}
 
 
 def _media(path):
@@ -50,6 +58,13 @@ async def get_settings():
     return s
 
 
+async def sellers_map():
+    m = {}
+    async for s in db.sellers.find({}):
+        m[s["id"]] = s
+    return m
+
+
 def compute_display_price(base_price, markup, round_to, override):
     if override:
         return int(override)
@@ -62,18 +77,21 @@ def compute_display_price(base_price, markup, round_to, override):
 
 
 def fmt_price(v):
-    if v is None:
-        return None
-    return f"{v:,.0f} €".replace(",", ".")
+    return None if v is None else f"{v:,.0f} €".replace(",", ".")
 
 
-async def enrich(car, settings):
-    override = car.get("price_override")
-    disp = compute_display_price(car.get("price"), settings.get("markup_percent"), settings.get("round_to"), override)
+def enrich(car, smap, default_settings):
+    seller = smap.get(car.get("seller_id"))
+    markup = (seller or {}).get("markup_percent", default_settings.get("markup_percent"))
+    round_to = (seller or {}).get("round_to", default_settings.get("round_to"))
+    disp = compute_display_price(car.get("price"), markup, round_to, car.get("price_override"))
     car["display_price"] = disp
     car["display_price_raw"] = fmt_price(disp)
+    media = car.get("media") or []
     car["image"] = _media(car.get("processed_image_url"))
-    car["gallery"] = [_media(i) for i in car.get("images", [])]
+    car["gallery"] = [_media(m["path"]) for m in media if not m.get("blocked") and m.get("path")]
+    if not car["gallery"] and car.get("images"):
+        car["gallery"] = [_media(p) for p in car["images"]]
     return car
 
 
@@ -82,132 +100,185 @@ async def _progress(update: dict):
     await db.meta.update_one({"_id": "sync_progress"}, {"$set": {"_id": "sync_progress", **update}}, upsert=True)
 
 
-async def run_sync(trigger="manual"):
-    if _sync_lock.locked():
-        return {"status": "already_running"}
-    async with _sync_lock:
-        run_id = str(uuid.uuid4())[:8]
-        started = datetime.now(timezone.utc)
-        events = []
+# ---------------- Import-Kern ----------------
+async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
+    run_id = str(uuid.uuid4())[:8]
+    started = datetime.now(timezone.utc)
+    events = []
+    vehicles_report = []
 
-        def ev(kind, msg, **extra):
-            e = {"time": datetime.now(timezone.utc).isoformat(), "kind": kind, "message": msg, **extra}
-            events.append(e)
-            logger.info("[%s] %s", kind, msg)
-            return e
+    def ev(kind, msg, **extra):
+        events.append({"time": datetime.now(timezone.utc).isoformat(), "kind": kind, "message": msg, **extra})
+        logger.info("[%s] %s", kind, msg)
 
-        ev("info", f"Import gestartet (Auslöser: {trigger})")
-        await _progress({"running": True, "phase": "Seite wird geladen…", "current": 0, "total": 0,
-                         "run_id": run_id, "trigger": trigger, "events": events, "started_at": started.isoformat()})
+    mode = "Test-Import" if limit else "Voll-Import"
+    ev("info", f"{mode} gestartet — Verkäufer: {seller['name']}")
+    await _progress({"running": True, "phase": "Apify lädt Fahrzeuge…", "current": 0, "total": 0,
+                     "run_id": run_id, "trigger": trigger, "seller": seller["name"],
+                     "events": events, "started_at": started.isoformat()})
 
-        result = {"status": "running"}
-        try:
-            loop = asyncio.get_event_loop()
-            cars, dealer = await loop.run_in_executor(_executor, scraper_mod.scrape)
-            ev("info", f"{len(cars)} Fahrzeuge auf mobile.de gefunden")
-            settings = await get_settings()
-            current_ids = set()
-            added = updated = removed = plates_total = 0
+    result = {"status": "running"}
+    plates_total = blocked_total = added = updated = removed = 0
+    try:
+        loop = asyncio.get_event_loop()
+        search_url = seller.get("search_url") or sid_resolver.build_search_url(seller["sid"])
+        cars, dealer = await loop.run_in_executor(_executor, scraper_mod.scrape, search_url, limit)
+        ev("info", f"{len(cars)} Fahrzeuge von Apify erhalten")
 
-            for i, car in enumerate(cars, 1):
-                ad_id = car["ad_id"]
-                current_ids.add(ad_id)
-                await _progress({"running": True, "phase": f"Verarbeite: {car['title'][:40]}",
-                                 "current": i, "total": len(cars), "run_id": run_id,
-                                 "trigger": trigger, "events": events, "started_at": started.isoformat()})
-                existing = await db.cars.find_one({"ad_id": ad_id})
+        current_ids = set()
+        for i, car in enumerate(cars, 1):
+            ad_id = car["ad_id"]
+            current_ids.add(ad_id)
+            existing = await db.cars.find_one({"ad_id": ad_id})
+            src_images = (car.get("source_images") or [])[:MAX_IMAGES]
 
-                src_images = (car.get("source_images") or [])[:MAX_IMAGES]
-                if not src_images and car.get("source_image_url"):
-                    src_images = [car["source_image_url"]]
+            prev_src = existing.get("source_images", []) if existing else []
+            reuse = existing and prev_src == src_images and existing.get("media")
 
-                prev_src = existing.get("source_images", []) if existing else []
-                need_img = (not existing) or prev_src != src_images or not existing.get("images")
+            if reuse:
+                media = existing["media"]
+                car_plates = sum(m.get("plates", 0) for m in media)
+                car_blocked = sum(1 for m in media if m.get("blocked"))
+            else:
+                imgproc.delete_car_images(ad_id)
+                media = []
+                car_plates = car_blocked = 0
+                for idx, url in enumerate(src_images):
+                    await _progress({"running": True,
+                                     "phase": f"Auto {i}/{len(cars)} · Bild {idx + 1}/{len(src_images)}: {car['title'][:30]}",
+                                     "current": i, "total": len(cars), "run_id": run_id, "trigger": trigger,
+                                     "seller": seller["name"], "events": events, "started_at": started.isoformat()})
+                    m = await loop.run_in_executor(_executor, imgproc.process_from_url, url, ad_id, idx, True)
+                    if m is None:
+                        continue
+                    if m.get("blocked"):
+                        media.append({"source": url, "path": None, "blocked": True, "auto": True,
+                                      "reason": m.get("reason"), "plates": 0})
+                        car_blocked += 1
+                    else:
+                        media.append({"source": url, "path": m["path"], "blocked": False, "auto": False,
+                                      "plates": m.get("plates_blurred", 0), "text_removed": m.get("text_removed", 0)})
+                        car_plates += m.get("plates_blurred", 0)
+                if car_blocked:
+                    ev("block", f"{car_blocked} Werbe-/Grafikbild(er) gesperrt bei {car['title'][:30]}", ad_id=ad_id)
 
-                if need_img and src_images:
-                    imgproc.delete_car_images(ad_id)
-                    images = []
-                    car_plates = 0
-                    for idx, url in enumerate(src_images):
-                        await _progress({"running": True,
-                                         "phase": f"Bild {idx + 1}/{len(src_images)}: {car['title'][:32]}",
-                                         "current": i, "total": len(cars), "run_id": run_id,
-                                         "trigger": trigger, "events": events, "started_at": started.isoformat()})
-                        meta = await loop.run_in_executor(_executor, imgproc.process_from_url, url, ad_id, idx)
-                        if meta:
-                            images.append(meta["path"])
-                            car_plates += meta.get("plates_blurred", 0)
-                    processed = images[0] if images else None
-                    plates_total += car_plates
-                    if car_plates:
-                        ev("plate", f"{car_plates} Kennzeichen verpixelt bei {car['title'][:32]}", ad_id=ad_id)
-                    ev("info", f"{len(images)} Bilder bereinigt: {car['title'][:32]}", ad_id=ad_id)
-                else:
-                    processed = existing.get("processed_image_url")
-                    images = existing.get("images", [])
+            images = [m["path"] for m in media if not m.get("blocked") and m.get("path")]
+            plates_total += car_plates
+            blocked_total += car_blocked
 
-                doc = {**car, "processed_image_url": processed, "images": images, "active": True,
-                       "last_seen": started.isoformat(), "updated_at": started.isoformat()}
-                if existing:
-                    doc["first_seen"] = existing.get("first_seen", started.isoformat())
-                    doc["hidden"] = existing.get("hidden", False)
-                    doc["price_override"] = existing.get("price_override")
-                    await db.cars.update_one({"ad_id": ad_id}, {"$set": doc})
-                    updated += 1
-                else:
-                    doc["first_seen"] = started.isoformat()
-                    doc["hidden"] = False
-                    doc["price_override"] = None
-                    await db.cars.insert_one(doc)
-                    added += 1
-                    ev("added", f"NEU hinzugefügt: {car['title'][:45]} — {car.get('price_raw')}", ad_id=ad_id)
+            doc = {**car, "seller_id": seller["id"], "seller_name": seller["name"],
+                   "media": media, "images": images,
+                   "processed_image_url": images[0] if images else None,
+                   "active": True, "last_seen": started.isoformat(), "updated_at": started.isoformat()}
+            if existing:
+                doc["first_seen"] = existing.get("first_seen", started.isoformat())
+                doc["hidden"] = existing.get("hidden", False)
+                doc["price_override"] = existing.get("price_override")
+                await db.cars.update_one({"ad_id": ad_id}, {"$set": doc})
+                updated += 1
+                badge = "Aktualisiert"
+            else:
+                doc["first_seen"] = started.isoformat()
+                doc["hidden"] = False
+                doc["price_override"] = None
+                await db.cars.insert_one(doc)
+                added += 1
+                badge = "NEU"
+                ev("added", f"NEU: {car['title'][:45]} — {car.get('price_raw')}", ad_id=ad_id)
+            vehicles_report.append({"badge": badge, "title": car["title"], "price": car.get("price_raw"),
+                                    "images": len(images), "blocked": car_blocked, "plates": car_plates})
 
-            async for old in db.cars.find({"ad_id": {"$nin": list(current_ids)}}):
+        # Entfernte Fahrzeuge nur bei Voll-Import löschen
+        if limit is None:
+            async for old in db.cars.find({"seller_id": seller["id"], "ad_id": {"$nin": list(current_ids)}}):
                 imgproc.delete_car_images(old["ad_id"])
                 await db.cars.delete_one({"ad_id": old["ad_id"]})
                 removed += 1
                 ev("removed", f"Entfernt (verkauft/weg): {old.get('title','?')[:45]}", ad_id=old["ad_id"])
+                vehicles_report.append({"badge": "Gelöscht", "title": old.get("title", "?"),
+                                        "price": old.get("price_raw"), "images": 0, "blocked": 0, "plates": 0})
 
-            if dealer:
-                await db.meta.update_one({"_id": "dealer"}, {"$set": {"_id": "dealer", **dealer}}, upsert=True)
+        if dealer:
+            await db.meta.update_one({"_id": "dealer"}, {"$set": {"_id": "dealer", **dealer}}, upsert=True)
 
-            ev("success", f"Fertig: {added} neu, {updated} aktualisiert, {removed} entfernt, {plates_total} Kennzeichen verpixelt")
-            result = {"status": "success", "total": len(cars), "added": added, "updated": updated,
-                      "removed": removed, "plates_blurred": plates_total}
-        except Exception as e:
-            logger.exception("Sync-Fehler")
-            ev("error", f"Fehler: {e}")
-            result = {"status": "error", "error": str(e)}
+        ev("success", f"Fertig: {added} neu, {updated} aktual., {removed} entfernt, "
+                      f"{plates_total} Kennzeichen, {blocked_total} Bilder gesperrt")
+        result = {"status": "success", "total": len(cars), "added": added, "updated": updated,
+                  "removed": removed, "plates_blurred": plates_total, "blocked_images": blocked_total}
+    except Exception as e:
+        logger.exception("Import-Fehler")
+        ev("error", f"Fehler: {e}")
+        result = {"status": "error", "error": str(e)}
 
-        finished = datetime.now(timezone.utc)
-        log_doc = {"run_id": run_id, "trigger": trigger, "started_at": started.isoformat(),
-                   "finished_at": finished.isoformat(),
-                   "duration_sec": round((finished - started).total_seconds(), 1),
-                   "events": events, **result}
-        await db.sync_logs.insert_one(dict(log_doc))
-        await db.meta.replace_one({"_id": "last_sync"}, {"_id": "last_sync", **{k: v for k, v in log_doc.items() if k != "_id"}}, upsert=True)
-        await _progress({"running": False, "phase": "Abgeschlossen", "current": result.get("total", 0),
-                         "total": result.get("total", 0), "run_id": run_id, "trigger": trigger,
-                         "events": events, "started_at": started.isoformat(), "result": result})
-        return result
+    finished = datetime.now(timezone.utc)
+    result.update({"trigger": trigger, "mode": mode, "seller_id": seller["id"], "seller_name": seller["name"],
+                   "started_at": started.isoformat(), "finished_at": finished.isoformat(),
+                   "duration_sec": round((finished - started).total_seconds(), 1)})
+    log_doc = {"run_id": run_id, "events": events, **result}
+    await db.sync_logs.insert_one(dict(log_doc))
+    await db.meta.replace_one({"_id": "last_sync"}, {"_id": "last_sync", **result}, upsert=True)
+    await db.sellers.update_one({"id": seller["id"]}, {"$set": {"last_sync": result}})
+    await _progress({"running": False, "phase": "Abgeschlossen", "current": result.get("total", 0),
+                     "total": result.get("total", 0), "run_id": run_id, "trigger": trigger,
+                     "seller": seller["name"], "events": events, "started_at": started.isoformat(), "result": result})
+
+    # Benachrichtigung
+    await maybe_notify(seller["name"], result, vehicles_report)
+    return result
 
 
-# ---------- Public ----------
+async def maybe_notify(seller_name, result, vehicles):
+    smtp = await db.meta.find_one({"_id": "smtp"})
+    if not smtp or not smtp.get("enabled"):
+        return
+    subject = f"MR Autohaus Import [{result.get('status','?').upper()}] – {seller_name}: {result.get('added',0)} neu, {result.get('removed',0)} entfernt"
+    html = notifier.build_import_html(seller_name, result, vehicles)
+    loop = asyncio.get_event_loop()
+    res = await loop.run_in_executor(_executor, notifier.send_email, smtp, subject, html)
+    await db.notifications.insert_one({
+        "time": datetime.now(timezone.utc).isoformat(), "seller": seller_name,
+        "subject": subject, "ok": res.get("ok"), "error": res.get("error"),
+        "recipients": res.get("recipients"),
+    })
+
+
+async def run_all_sellers(trigger="scheduled"):
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    async with _sync_lock:
+        res = []
+        async for s in db.sellers.find({"active": {"$ne": False}}):
+            res.append(await run_seller_sync(s, None, trigger))
+        return {"status": "done", "sellers": len(res)}
+
+
+async def run_single(seller_id, limit, trigger):
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    async with _sync_lock:
+        s = await db.sellers.find_one({"id": seller_id})
+        if not s:
+            return {"status": "error", "error": "Verkäufer nicht gefunden"}
+        return await run_seller_sync(s, limit, trigger)
+
+
+# ---------------- Public ----------------
 @api_router.get("/")
 async def root():
     return {"message": "MR Autohaus Germany API"}
 
 
 @api_router.get("/cars")
-async def get_cars(fuel: str | None = None, sort: str = "newest", include_hidden: bool = False):
-    query = {"active": True}
-    if not include_hidden:
-        query["hidden"] = {"$ne": True}
+async def get_cars(fuel: str | None = None, sort: str = "newest", seller_id: str | None = None):
+    query = {"active": True, "hidden": {"$ne": True}}
     if fuel:
         query["fuel"] = fuel
+    if seller_id:
+        query["seller_id"] = seller_id
+    smap = await sellers_map()
     settings = await get_settings()
     cars = await db.cars.find(query, {"_id": 0}).to_list(5000)
-    cars = [await enrich(c, settings) for c in cars]
+    cars = [enrich(c, smap, settings) for c in cars]
     if sort in ("price_asc", "price_desc"):
         cars.sort(key=lambda x: x.get("display_price") or 0, reverse=(sort == "price_desc"))
     elif sort == "km_asc":
@@ -222,7 +293,7 @@ async def get_car(ad_id: str):
     car = await db.cars.find_one({"ad_id": ad_id}, {"_id": 0})
     if not car:
         raise HTTPException(404, "Fahrzeug nicht gefunden")
-    return await enrich(car, await get_settings())
+    return enrich(car, await sellers_map(), await get_settings())
 
 
 @api_router.get("/dealer")
@@ -231,10 +302,97 @@ async def get_dealer():
     return d or {}
 
 
-# ---------- Admin ----------
+# ---------------- Sellers ----------------
+class SellerIn(BaseModel):
+    name: str
+    url: str
+    markup_percent: float = 0.0
+    round_to: int = 100
+
+
+class SellerUpdate(BaseModel):
+    name: str | None = None
+    markup_percent: float | None = None
+    round_to: int | None = None
+    active: bool | None = None
+
+
+@api_router.get("/admin/sellers")
+async def list_sellers():
+    sellers = await db.sellers.find({}, {"_id": 0}).to_list(200)
+    for s in sellers:
+        s["car_count"] = await db.cars.count_documents({"seller_id": s["id"]})
+    return {"sellers": sellers}
+
+
+@api_router.post("/admin/sellers")
+async def add_seller(payload: SellerIn):
+    loop = asyncio.get_event_loop()
+    sid = await loop.run_in_executor(_executor, sid_resolver.resolve_sid, payload.url)
+    if not sid:
+        raise HTTPException(400, "Verkäufer-ID (sid) konnte aus der URL nicht ermittelt werden. Bitte mobile.de-Händler-URL prüfen.")
+    seller = {
+        "id": str(uuid.uuid4())[:8], "name": payload.name, "input_url": payload.url,
+        "sid": sid, "search_url": sid_resolver.build_search_url(sid),
+        "markup_percent": payload.markup_percent, "round_to": payload.round_to,
+        "active": True, "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.sellers.insert_one(dict(seller))
+    seller.pop("_id", None)
+    return seller
+
+
+@api_router.put("/admin/sellers/{seller_id}")
+async def update_seller(seller_id: str, payload: SellerUpdate):
+    upd = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if upd:
+        await db.sellers.update_one({"id": seller_id}, {"$set": upd})
+    s = await db.sellers.find_one({"id": seller_id}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Verkäufer nicht gefunden")
+    return s
+
+
+@api_router.delete("/admin/sellers/{seller_id}")
+async def delete_seller(seller_id: str):
+    async for c in db.cars.find({"seller_id": seller_id}):
+        imgproc.delete_car_images(c["ad_id"])
+    await db.cars.delete_many({"seller_id": seller_id})
+    await db.sellers.delete_one({"id": seller_id})
+    return {"status": "deleted"}
+
+
+@api_router.post("/admin/sellers/{seller_id}/sync")
+async def sync_seller(seller_id: str, background_tasks: BackgroundTasks, limit: int | None = None):
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    background_tasks.add_task(run_single, seller_id, limit, "manual")
+    return {"status": "started", "limit": limit}
+
+
+# ---------------- Cars admin ----------------
 class CarUpdate(BaseModel):
     price_override: int | None = None
     hidden: bool | None = None
+
+
+@api_router.get("/admin/cars")
+async def admin_cars(seller_id: str | None = None):
+    q = {}
+    if seller_id:
+        q["seller_id"] = seller_id
+    smap = await sellers_map()
+    settings = await get_settings()
+    cars = await db.cars.find(q, {"_id": 0}).to_list(5000)
+    out = []
+    for c in cars:
+        e = enrich(c, smap, settings)
+        e["media_public"] = [{"idx": i, "url": _media(m.get("path")), "blocked": m.get("blocked", False),
+                              "auto": m.get("auto", False), "reason": m.get("reason"),
+                              "source": m.get("source")} for i, m in enumerate(c.get("media") or [])]
+        out.append(e)
+    out.sort(key=lambda x: x.get("first_seen") or "", reverse=True)
+    return {"count": len(out), "cars": out}
 
 
 @api_router.patch("/admin/cars/{ad_id}")
@@ -250,9 +408,45 @@ async def update_car(ad_id: str, payload: CarUpdate):
     if upd:
         await db.cars.update_one({"ad_id": ad_id}, {"$set": upd})
     car = await db.cars.find_one({"ad_id": ad_id}, {"_id": 0})
-    return await enrich(car, await get_settings())
+    return enrich(car, await sellers_map(), await get_settings())
 
 
+class ImageBlock(BaseModel):
+    blocked: bool
+
+
+@api_router.patch("/admin/cars/{ad_id}/images/{idx}")
+async def toggle_image(ad_id: str, idx: int, payload: ImageBlock):
+    car = await db.cars.find_one({"ad_id": ad_id})
+    if not car:
+        raise HTTPException(404, "Fahrzeug nicht gefunden")
+    media = car.get("media") or []
+    if idx < 0 or idx >= len(media):
+        raise HTTPException(404, "Bild nicht gefunden")
+    m = media[idx]
+    if payload.blocked:
+        m["blocked"] = True
+        m["auto"] = False
+    else:
+        m["blocked"] = False
+        m["auto"] = False
+        if not m.get("path") and m.get("source"):
+            loop = asyncio.get_event_loop()
+            res = await loop.run_in_executor(_executor, imgproc.process_from_url, m["source"], ad_id, idx, False)
+            if res and not res.get("blocked"):
+                m["path"] = res["path"]
+                m["plates"] = res.get("plates_blurred", 0)
+    images = [x["path"] for x in media if not x.get("blocked") and x.get("path")]
+    await db.cars.update_one({"ad_id": ad_id}, {"$set": {
+        "media": media, "images": images, "processed_image_url": images[0] if images else None}})
+    car = await db.cars.find_one({"ad_id": ad_id}, {"_id": 0})
+    e = enrich(car, await sellers_map(), await get_settings())
+    e["media_public"] = [{"idx": i, "url": _media(x.get("path")), "blocked": x.get("blocked", False),
+                          "auto": x.get("auto", False), "reason": x.get("reason")} for i, x in enumerate(media)]
+    return e
+
+
+# ---------------- Settings / SMTP ----------------
 class SettingsUpdate(BaseModel):
     markup_percent: float | None = None
     round_to: int | None = None
@@ -275,15 +469,55 @@ async def write_settings(payload: SettingsUpdate):
     return s
 
 
-@api_router.get("/admin/cars")
-async def admin_cars():
-    settings = await get_settings()
-    cars = await db.cars.find({}, {"_id": 0}).to_list(5000)
-    cars = [await enrich(c, settings) for c in cars]
-    cars.sort(key=lambda x: x.get("first_seen") or "", reverse=True)
-    return {"count": len(cars), "cars": cars}
+class SmtpIn(BaseModel):
+    host: str | None = None
+    port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    from_email: str | None = None
+    to_emails: str | None = None
+    use_tls: bool | None = None
+    enabled: bool | None = None
 
 
+@api_router.get("/admin/smtp")
+async def read_smtp():
+    s = await db.meta.find_one({"_id": "smtp"}, {"_id": 0})
+    if s:
+        s["password"] = "••••••" if s.get("password") else ""
+    return s or {"host": "", "port": 587, "username": "", "from_email": "", "to_emails": "", "use_tls": True, "enabled": False}
+
+
+@api_router.put("/admin/smtp")
+async def write_smtp(payload: SmtpIn):
+    upd = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if upd.get("password") in ("", "••••••"):
+        upd.pop("password", None)
+    await db.meta.update_one({"_id": "smtp"}, {"$set": {"_id": "smtp", **upd}}, upsert=True)
+    return {"status": "saved"}
+
+
+@api_router.post("/admin/smtp/test")
+async def test_smtp():
+    smtp = await db.meta.find_one({"_id": "smtp"})
+    if not smtp:
+        raise HTTPException(400, "Keine SMTP-Konfiguration")
+    loop = asyncio.get_event_loop()
+    res = await loop.run_in_executor(_executor, notifier.send_email, smtp,
+                                     "MR Autohaus – SMTP Test",
+                                     "<p>Dies ist eine Test-Benachrichtigung von MR Autohaus. SMTP funktioniert! ✅</p>")
+    await db.notifications.insert_one({"time": datetime.now(timezone.utc).isoformat(), "seller": "TEST",
+                                       "subject": "SMTP Test", "ok": res.get("ok"), "error": res.get("error")})
+    return res
+
+
+@api_router.get("/admin/notifications")
+async def get_notifications(limit: int = 20):
+    n = await db.notifications.find({}, {"_id": 0}).sort("time", -1).to_list(limit)
+    return {"notifications": n}
+
+
+# ---------------- Logs / status ----------------
 @api_router.get("/admin/logs")
 async def get_logs(limit: int = 30):
     logs = await db.sync_logs.find({}, {"_id": 0}).sort("started_at", -1).to_list(limit)
@@ -301,15 +535,25 @@ async def sync_status():
     s = await db.meta.find_one({"_id": "last_sync"}, {"_id": 0, "events": 0})
     total = await db.cars.count_documents({"active": True})
     visible = await db.cars.count_documents({"active": True, "hidden": {"$ne": True}})
-    return {"last_sync": s or {}, "active_cars": total, "visible_cars": visible, "running": _sync_lock.locked()}
+    sellers = await db.sellers.count_documents({})
+    return {"last_sync": s or {}, "active_cars": total, "visible_cars": visible,
+            "sellers": sellers, "running": _sync_lock.locked()}
 
 
 @api_router.post("/sync")
 async def trigger_sync(background_tasks: BackgroundTasks):
     if _sync_lock.locked():
         return {"status": "already_running"}
-    background_tasks.add_task(run_sync, "manual")
+    background_tasks.add_task(run_all_sellers, "manual")
     return {"status": "started"}
+
+
+@api_router.post("/admin/reset")
+async def reset_all():
+    async for c in db.cars.find({}):
+        imgproc.delete_car_images(c["ad_id"])
+    await db.cars.delete_many({})
+    return {"status": "reset"}
 
 
 app.include_router(api_router)
@@ -325,13 +569,21 @@ scheduler = AsyncIOScheduler(timezone="Europe/Berlin")
 @app.on_event("startup")
 async def startup():
     await db.cars.create_index("ad_id", unique=True)
+    await db.cars.create_index("seller_id")
+    if await db.sellers.count_documents({}) == 0:
+        await db.sellers.insert_one({
+            "id": str(uuid.uuid4())[:8], "name": DEFAULT_SELLER["name"],
+            "input_url": DEFAULT_SELLER["input_url"], "sid": DEFAULT_SELLER["sid"],
+            "search_url": sid_resolver.build_search_url(DEFAULT_SELLER["sid"]),
+            "markup_percent": 0.0, "round_to": 100, "active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        logger.info("Standard-Verkäufer angelegt")
     for hour in (10, 15, 21):
-        scheduler.add_job(run_sync, CronTrigger(hour=hour, minute=0, timezone="Europe/Berlin"),
+        scheduler.add_job(run_all_sellers, CronTrigger(hour=hour, minute=0, timezone="Europe/Berlin"),
                           args=["scheduled"], id=f"sync_{hour}", replace_existing=True)
     scheduler.start()
-    logger.info("Scheduler gestartet (10:00, 15:00, 21:00 Europe/Berlin)")
-    if await db.cars.count_documents({}) == 0:
-        asyncio.create_task(run_sync("startup"))
+    logger.info("Scheduler gestartet (10/15/21 Europe/Berlin)")
 
 
 @app.on_event("shutdown")

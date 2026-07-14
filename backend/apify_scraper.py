@@ -6,14 +6,6 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
-APIFY_ACTOR = os.environ.get("APIFY_ACTOR", "3x1t~mobile-de-scraper-ppr")
-SELLER_URL = os.environ.get(
-    "APIFY_SELLER_URL",
-    "https://suchen.mobile.de/fahrzeuge/search.html?dam=false&isSearchRequest=true&sid=35340088",
-)
-MAX_ITEMS = int(os.environ.get("APIFY_MAX_ITEMS", "500"))
-
 _FUEL_MAP = {
     "Petrol": "Benzin",
     "Diesel": "Diesel",
@@ -46,9 +38,7 @@ def _parse_power(s):
 
 
 def _clean_img(u):
-    # Apify hängt teils ".jpg" an die Regel; wir laden mo-1600
-    u = re.sub(r"\?rule=mo-\d+(\.jpg)?", "?rule=mo-1600", u)
-    return u
+    return re.sub(r"\?rule=mo-\d+(\.jpg)?", "?rule=mo-1600", u)
 
 
 def _map_item(it) -> dict:
@@ -62,15 +52,8 @@ def _map_item(it) -> dict:
     fuel = _FUEL_MAP.get(fuel_en, fuel_en)
     condition = attrs.get("Vehicle condition") or ""
     is_new = "New" in condition
-
     images = [_clean_img(u) for u in (it.get("images") or []) if isinstance(u, str)]
-
-    # Zustands-Flags
-    flags = []
-    for key in ("Vehicle condition", "Accident-free", "HU"):
-        v = attrs.get(key)
-        if v and key == "Vehicle condition":
-            flags.append("Neuwagen" if is_new else "Gebrauchtwagen")
+    flags = ["Neuwagen" if is_new else "Gebrauchtwagen"] if condition else []
 
     return {
         "ad_id": str(it.get("id")),
@@ -95,40 +78,38 @@ def _map_item(it) -> dict:
     }
 
 
-def scrape() -> tuple[list[dict], dict]:
+def scrape(search_url: str, limit: int | None = None) -> tuple[list[dict], dict]:
+    """Ruft Fahrzeuge einer Verkäufer-Such-URL über Apify ab.
+    limit=None => alle; limit=N => nur N (Test-Import)."""
     token = os.environ.get("APIFY_TOKEN", "")
     actor = os.environ.get("APIFY_ACTOR", "3x1t~mobile-de-scraper-ppr")
-    seller_url = os.environ.get("APIFY_SELLER_URL", SELLER_URL)
-    max_items = int(os.environ.get("APIFY_MAX_ITEMS", "500"))
     if not token:
         raise RuntimeError("APIFY_TOKEN fehlt in .env")
+    max_items = limit if limit else int(os.environ.get("APIFY_MAX_ITEMS", "500"))
     payload = {
-        "searchPageURLs": [seller_url],
+        "searchPageURLs": [search_url],
         "searchPageURLMaxItems": max_items,
-        "automaticPaging": True,
+        "automaticPaging": limit is None,
         "maxItems": max_items,
     }
-    url = (
-        f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
-        f"?token={token}"
-    )
-    with httpx.Client(timeout=600) as client:
+    url = f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?token={token}"
+    with httpx.Client(timeout=900) as client:
         r = client.post(url, json=payload)
         r.raise_for_status()
         data = r.json()
 
-    cars = []
-    dealer = {}
+    cars, dealer = [], {}
     for it in data:
         if not it.get("id"):
             continue
         cars.append(_map_item(it))
         if not dealer and it.get("dealerDetails"):
             dd = it["dealerDetails"]
+            phones = dd.get("phones")
             dealer = {
                 "name": dd.get("name"),
-                "telephone": (dd.get("phones") or [None])[0] if isinstance(dd.get("phones"), list) else dd.get("phone"),
+                "telephone": (phones[0] if isinstance(phones, list) and phones else dd.get("phone")),
                 "address": dd.get("address"),
             }
-    logger.info("Apify lieferte %d Fahrzeuge", len(cars))
+    logger.info("Apify lieferte %d Fahrzeuge (limit=%s)", len(cars), limit)
     return cars, dealer
