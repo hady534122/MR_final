@@ -201,10 +201,10 @@ function CarDetail() {
       <button className="btn-ghost" data-testid="back-btn" onClick={() => navigate("/")} style={{ display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 22 }}>
         <ArrowLeft size={16} /> Zurück
       </button>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 30 }}>
-        <div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 30, minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <div style={{ borderRadius: 18, overflow: "hidden", border: "1px solid var(--border)", background: "#000" }}>
-            {mainImg ? <img src={img(mainImg)} alt={car.title} style={{ width: "100%", display: "block" }} data-testid="detail-image" /> : <div style={{ padding: 80, textAlign: "center", color: "var(--muted)" }}>Kein Bild</div>}
+            {mainImg ? <img src={img(mainImg)} alt={car.title} style={{ width: "100%", maxHeight: "70vh", objectFit: "contain", display: "block" }} data-testid="detail-image" /> : <div style={{ padding: 80, textAlign: "center", color: "var(--muted)" }}>Kein Bild</div>}
           </div>
           {gallery.length > 1 && (
             <div data-testid="detail-thumbs" style={{ display: "flex", gap: 8, marginTop: 10, overflowX: "auto", paddingBottom: 4 }}>
@@ -216,7 +216,7 @@ function CarDetail() {
             </div>
           )}
         </div>
-        <div>
+        <div style={{ minWidth: 0 }}>
           {car.is_new && <span className="badge-new">NEU</span>}
           <h1 className="font-head" data-testid="detail-title" style={{ fontSize: 30, fontWeight: 700, marginTop: 10 }}>{car.title}</h1>
           <div className="font-head gold-text" style={{ fontSize: 40, fontWeight: 700, marginTop: 6 }}>{car.display_price_raw || car.price_raw || "Auf Anfrage"}</div>
