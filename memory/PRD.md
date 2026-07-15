@@ -144,6 +144,18 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - Verifiziert: iteration_7.json — Reprocess (17/17) bei 2 Workern in ~2,5 Min, kein Regressionsfehler.
   Endgültige OOM-Bestätigung erst nach Redeploy in Produktion.
 
+## Update 9 (ECHTE Ursache Produktions-Import: fehlendes east.pb) — Juli 2026
+- **Diagnose (Deployment-Logs + Git-Check):** `backend/assets/east.pb` (96 MB EAST-Modell) ist in
+  `.gitignore` (Zeile 84) → NICHT in Git → in der Produktion NICHT vorhanden. `cv2.dnn.readNet`
+  lädt ein leeres/fehlendes Modell → Absturz beim ersten Bild → Pod-Neustart → Import stirbt bei Auto 1.
+  (Preview hat die 96 MB lokal, deshalb lief es dort.) Das war die eigentliche Ursache — NICHT OOM/Routing.
+- **Fix:** `ai_clean.ensure_east_model()` lädt das Modell automatisch herunter, falls es fehlt
+  (`EAST_MODEL_URL`, Standard = oyyd GitHub-Raw, exakt gleiche 96662756 Bytes), mit `/tmp`-Fallback,
+  falls `assets/` nicht beschreibbar. `_get_net()` ruft es vor `readNet`; Startup wärmt es im Daemon-Thread.
+- Zusätzlich beibehalten: `IMG_WORKERS=2` + `cv2.setNumThreads(1)` (Speicher/CPU-Schonung).
+- Verifiziert: Download standalone (96662756 Bytes, readNet OK); Reprocess 17/17 (iteration_8.json, 100%).
+  Endgültige Bestätigung nach Redeploy (erster Import lädt das Modell einmalig ~20–30 s nach).
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
