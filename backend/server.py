@@ -35,7 +35,7 @@ api_router = APIRouter(prefix="/api")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("mrautohaus")
 
-_img_executor = ThreadPoolExecutor(max_workers=6)
+_img_executor = ThreadPoolExecutor(max_workers=int(os.environ.get("IMG_WORKERS", "2")))
 _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
@@ -85,7 +85,7 @@ def apply_schedule(hours, minute=0):
 
 async def sellers_map():
     m = {}
-    async for s in db.sellers.find({}):
+    async for s in db.sellers.find({}).limit(500):
         m[s["id"]] = s
     return m
 

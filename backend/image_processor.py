@@ -11,6 +11,10 @@ import numpy as np
 import cv2
 import httpx
 
+# Produktion: OpenCV-interne Threads begrenzen -> weniger CPU-Spitzen/Speicher,
+# verhindert OOM/Liveness-Neustarts während paralleler Bildverarbeitung.
+cv2.setNumThreads(int(os.environ.get("CV2_THREADS", "1")))
+
 ROOT_DIR = Path(__file__).parent
 LOGO_PATH = ROOT_DIR / "assets" / "mr_logo.png"
 MR_PLATE_PATH = ROOT_DIR / "assets" / "mr_plate.png"
