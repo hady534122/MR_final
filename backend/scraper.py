@@ -41,15 +41,26 @@ def _fetch(url: str) -> str | None:
 
 
 def resolve_sid(url: str) -> str | None:
-    """Ermittelt die mobile.de-Verkäufer-ID (sid) aus einer beliebigen Verkäufer-URL."""
-    m = re.search(r"sid=(\d+)", url)
+    """Ermittelt die mobile.de-Verkäufer-ID aus einer beliebigen Verkäufer-URL.
+    Akzeptiert sid / customerId / dealerId / sellerId direkt in der URL, eine reine
+    Zahl, oder liest sie aus der Händler-Seite (home.mobile.de) aus."""
+    u = url.strip()
+    if u.isdigit():
+        return u
+    m = re.search(r"(?:sid|customerId|dealerId|sellerId)=(\d+)", u, re.I)
     if m:
         return m.group(1)
-    html = _fetch(url)
+    html = _fetch(u)
     if not html:
         return None
-    m = re.search(r"sid=(\d+)", html) or re.search(r'"sellerId"\s*:\s*"?(\d+)', html)
-    return m.group(1) if m else None
+    for pat in [r"sid=(\d+)",
+                r'customerId["\'=:\s]+(\d{5,})',
+                r'dealerId["\'=:\s]+(\d{5,})',
+                r'"sellerId"\s*:\s*"?(\d+)']:
+        m = re.search(pat, html, re.I)
+        if m:
+            return m.group(1)
+    return None
 
 
 def build_search_url(sid: str) -> str:

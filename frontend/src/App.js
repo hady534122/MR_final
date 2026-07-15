@@ -466,6 +466,9 @@ function SellersPanel({ status }) {
           <button className="btn-gold" data-testid="seller-add-btn" onClick={add} disabled={busy} style={{ padding: "10px 18px" }}>Hinzufügen</button>
         </div>
         {msg && <div style={{ marginTop: 10, fontSize: 13, color: "var(--gold-bright)" }}>{msg}</div>}
+        <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
+          Tipp: Händler-Link (z. B. home.mobile.de/NAME), der Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder einfach die Verkäufer-Nummer funktionieren.
+        </div>
       </div>
 
       <div style={{ display: "grid", gap: 12 }}>
@@ -588,12 +591,29 @@ function LogsPanel() {
 function SettingsPanel() {
   const [s, setS] = useState(null);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { axios.get(`${API}/admin/settings`).then((r) => setS(r.data)); }, []);
+  const [sched, setSched] = useState(null);
+  const [newHour, setNewHour] = useState("");
+  const [schedMsg, setSchedMsg] = useState("");
+  useEffect(() => {
+    axios.get(`${API}/admin/settings`).then((r) => setS(r.data));
+    axios.get(`${API}/admin/schedule`).then((r) => setSched(r.data));
+  }, []);
   const save = async () => {
     const r = await axios.put(`${API}/admin/settings`, { markup_percent: parseFloat(s.markup_percent), round_to: parseInt(s.round_to) });
     setS(r.data); setSaved(true); setTimeout(() => setSaved(false), 2000);
   };
-  if (!s) return <div className="spinner" />;
+  const addHour = () => {
+    const h = parseInt(newHour);
+    if (isNaN(h) || h < 0 || h > 23) { setSchedMsg("Uhrzeit 0–23 eingeben"); return; }
+    if (sched.hours.includes(h)) { setSchedMsg("Uhrzeit bereits vorhanden"); return; }
+    setSched({ ...sched, hours: [...sched.hours, h].sort((a, b) => a - b) }); setNewHour(""); setSchedMsg("");
+  };
+  const removeHour = (h) => setSched({ ...sched, hours: sched.hours.filter((x) => x !== h) });
+  const saveSched = async () => {
+    const r = await axios.put(`${API}/admin/schedule`, { hours: sched.hours, minute: parseInt(sched.minute) || 0 });
+    setSched(r.data); setSchedMsg("Zeiten gespeichert ✓"); setTimeout(() => setSchedMsg(""), 2500);
+  };
+  if (!s || !sched) return <div className="spinner" />;
   return (
     <div className="fade-in" data-testid="admin-settings-panel" style={{ maxWidth: 460 }}>
       <div className="spec-chip" style={{ padding: 24 }}>
@@ -606,6 +626,28 @@ function SettingsPanel() {
 
         <button className="btn-gold" data-testid="save-settings-btn" onClick={save} style={{ marginTop: 22, width: "100%" }}>{saved ? "Gespeichert ✓" : "Speichern"}</button>
       </div>
+
+      <div className="spec-chip" data-testid="schedule-panel" style={{ padding: 24, marginTop: 16 }}>
+        <div className="font-head" style={{ fontSize: 18, fontWeight: 600 }}>Automatischer Import — Uhrzeiten</div>
+        <div style={{ color: "var(--muted)", fontSize: 12, margin: "6px 0 14px" }}>Zu diesen Uhrzeiten (deutsche Zeit) wird täglich automatisch importiert.</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+          {sched.hours.map((h) => (
+            <span key={h} data-testid={`schedule-chip-${h}`} className="spec-chip" style={{ padding: "6px 10px", display: "inline-flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+              {String(h).padStart(2, "0")}:{String(sched.minute || 0).padStart(2, "0")}
+              <button data-testid={`schedule-remove-${h}`} onClick={() => removeHour(h)} style={{ background: "none", border: "none", color: "#e05f5f", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>×</button>
+            </span>
+          ))}
+          {sched.hours.length === 0 && <span style={{ color: "var(--muted)", fontSize: 13 }}>Keine Zeiten — Auto-Import deaktiviert.</span>}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input data-testid="schedule-hour-input" type="number" min="0" max="23" placeholder="Stunde 0–23" value={newHour} onChange={(e) => setNewHour(e.target.value)} style={{ width: 120 }} />
+          <button className="btn-ghost" data-testid="schedule-add-btn" onClick={addHour} style={{ padding: "8px 14px", fontSize: 13 }}>+ Uhrzeit</button>
+          <span style={{ fontSize: 12, color: "var(--muted)" }}>Minute</span>
+          <input data-testid="schedule-minute-input" type="number" min="0" max="59" value={sched.minute || 0} onChange={(e) => setSched({ ...sched, minute: e.target.value })} style={{ width: 80 }} />
+        </div>
+        <button className="btn-gold" data-testid="schedule-save-btn" onClick={saveSched} style={{ marginTop: 16, width: "100%" }}>Zeiten speichern</button>
+        {schedMsg && <div style={{ marginTop: 10, color: "var(--gold-bright)", fontSize: 13 }}>{schedMsg}</div>}
+      </div>
     </div>
   );
 }
@@ -613,9 +655,17 @@ function SettingsPanel() {
 function Admin() {
   const [tab, setTab] = useState("dashboard");
   const [status, setStatus] = useState(null);
+  const [sched, setSched] = useState(null);
   const load = () => axios.get(`${API}/sync/status`).then((r) => setStatus(r.data));
-  useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    load(); const t = setInterval(load, 4000);
+    axios.get(`${API}/admin/schedule`).then((r) => setSched(r.data));
+    return () => clearInterval(t);
+  }, [tab]);
   const onSync = async () => { await axios.post(`${API}/sync`); setTimeout(load, 2000); };
+  const schedText = sched && sched.hours?.length
+    ? sched.hours.map((h) => `${String(h).padStart(2, "0")}:${String(sched.minute || 0).padStart(2, "0")}`).join(" · ")
+    : "—";
 
   const ls = status?.last_sync || {};
   return (
@@ -634,7 +684,7 @@ function Admin() {
           </div>
           <div style={{ marginTop: 22, color: "var(--muted)", fontSize: 14 }} className="spec-chip">
             <div style={{ padding: 4 }}>
-              <b style={{ color: "var(--silver)" }}>Automatischer Import:</b> täglich um <b style={{ color: "var(--gold-bright)" }}>10:00, 15:00 & 21:00 Uhr</b> (deutsche Zeit).<br />
+              <b style={{ color: "var(--silver)" }}>Automatischer Import:</b> täglich um <b style={{ color: "var(--gold-bright)" }} data-testid="dashboard-schedule">{schedText} Uhr</b> (deutsche Zeit).<br />
               {ls.finished_at && <>Letzter Import: {new Date(ls.finished_at).toLocaleString("de-DE")} · Dauer {ls.duration_sec}s · {ls.plates_blurred ?? 0} Kennzeichen · {ls.blocked_images ?? 0} Bilder gesperrt.</>}
             </div>
           </div>

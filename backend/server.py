@@ -61,6 +61,28 @@ async def get_settings():
     return s
 
 
+DEFAULT_SCHEDULE = {"hours": [10, 15, 21], "minute": 0}
+
+
+async def get_schedule():
+    s = await db.meta.find_one({"_id": "schedule"})
+    if not s:
+        s = {"_id": "schedule", **DEFAULT_SCHEDULE}
+        await db.meta.insert_one(dict(s))
+    return s
+
+
+def apply_schedule(hours, minute=0):
+    """Cron-Jobs für den Auto-Import neu setzen (Europe/Berlin)."""
+    for job in list(scheduler.get_jobs()):
+        if job.id.startswith("sync_"):
+            scheduler.remove_job(job.id)
+    for hour in hours:
+        scheduler.add_job(run_all_sellers, CronTrigger(hour=int(hour), minute=int(minute), timezone="Europe/Berlin"),
+                          args=["scheduled"], id=f"sync_{hour}", replace_existing=True)
+    logger.info("Auto-Import-Zeiten gesetzt: %s:%02d Uhr", hours, minute)
+
+
 async def sellers_map():
     m = {}
     async for s in db.sellers.find({}):
@@ -524,6 +546,30 @@ async def write_settings(payload: SettingsUpdate):
     return s
 
 
+class ScheduleIn(BaseModel):
+    hours: list[int]
+    minute: int | None = 0
+
+
+@api_router.get("/admin/schedule")
+async def read_schedule():
+    s = await get_schedule()
+    s.pop("_id", None)
+    return s
+
+
+@api_router.put("/admin/schedule")
+async def write_schedule(payload: ScheduleIn):
+    hours = sorted({int(h) for h in payload.hours if 0 <= int(h) <= 23})
+    minute = max(0, min(59, int(payload.minute or 0)))
+    if not hours:
+        raise HTTPException(400, "Mindestens eine Uhrzeit angeben")
+    await db.meta.update_one({"_id": "schedule"},
+                             {"$set": {"_id": "schedule", "hours": hours, "minute": minute}}, upsert=True)
+    apply_schedule(hours, minute)
+    return {"hours": hours, "minute": minute}
+
+
 class SmtpIn(BaseModel):
     host: str | None = None
     port: int | None = None
@@ -648,11 +694,10 @@ async def startup():
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
         logger.info("Standard-Verkäufer angelegt")
-    for hour in (10, 15, 21):
-        scheduler.add_job(run_all_sellers, CronTrigger(hour=hour, minute=0, timezone="Europe/Berlin"),
-                          args=["scheduled"], id=f"sync_{hour}", replace_existing=True)
+    sched = await get_schedule()
     scheduler.start()
-    logger.info("Scheduler gestartet (10/15/21 Europe/Berlin)")
+    apply_schedule(sched.get("hours", DEFAULT_SCHEDULE["hours"]), sched.get("minute", 0))
+    logger.info("Scheduler gestartet")
 
 
 @app.on_event("shutdown")
