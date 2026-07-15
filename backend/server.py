@@ -8,6 +8,7 @@ import os
 import asyncio
 import logging
 import uuid
+import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,7 @@ from apscheduler.triggers.cron import CronTrigger
 import apify_scraper as scraper_mod
 import image_processor as imgproc
 import scraper as sid_resolver
+import ai_clean
 import notifier
 
 ROOT_DIR = Path(__file__).parent
@@ -704,6 +706,8 @@ async def startup():
     scheduler.start()
     apply_schedule(sched.get("hours", DEFAULT_SCHEDULE["hours"]), sched.get("minute", 0))
     logger.info("Scheduler gestartet")
+    # EAST-Modell im Hintergrund vorwärmen (lädt es herunter, falls es fehlt — z. B. in Produktion)
+    threading.Thread(target=ai_clean.ensure_east_model, daemon=True).start()
 
 
 @app.on_event("shutdown")

@@ -3,19 +3,68 @@ Entfernt fremde Texte/Logos/Kennzeichen-Werbung sauber (ohne schwarze Balken).""
 import os
 import cv2
 import threading
+import logging
 import numpy as np
+import httpx
 from pathlib import Path
 
+logger = logging.getLogger("mrautohaus.ai")
+
 ROOT = Path(__file__).parent
-EAST_PATH = ROOT / "assets" / "east.pb"
+EAST_PATH = Path(os.environ.get("EAST_MODEL_PATH", str(ROOT / "assets" / "east.pb")))
+# Fallback-Download: east.pb (~96 MB) ist zu groß für Git -> in Produktion automatisch laden.
+EAST_URL = os.environ.get(
+    "EAST_MODEL_URL",
+    "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb",
+)
 _local = threading.local()
+_download_lock = threading.Lock()
+
+
+def _writable_east_path():
+    """Zielpfad fürs EAST-Modell; weicht auf /tmp aus, falls assets/ nicht beschreibbar ist."""
+    try:
+        EAST_PATH.parent.mkdir(parents=True, exist_ok=True)
+        t = EAST_PATH.parent / ".w_test"
+        t.write_text("x"); t.unlink()
+        return EAST_PATH
+    except Exception:
+        fb = Path("/tmp") / "east.pb"
+        return fb
+
+
+def ensure_east_model():
+    """Lädt das EAST-Modell herunter, falls es fehlt (z. B. in der Produktion, wo es
+    nicht in Git eingecheckt ist). Gibt den tatsächlich nutzbaren Pfad zurück."""
+    global EAST_PATH
+    if EAST_PATH.exists() and EAST_PATH.stat().st_size > 1_000_000:
+        return EAST_PATH
+    with _download_lock:
+        if EAST_PATH.exists() and EAST_PATH.stat().st_size > 1_000_000:
+            return EAST_PATH
+        target = _writable_east_path()
+        if target.exists() and target.stat().st_size > 1_000_000:
+            EAST_PATH = target
+            return EAST_PATH
+        tmp = target.with_suffix(".part")
+        logger.info("EAST-Modell fehlt — lade herunter nach %s von %s", target, EAST_URL)
+        with httpx.stream("GET", EAST_URL, timeout=180, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+        tmp.rename(target)
+        EAST_PATH = target
+        logger.info("EAST-Modell geladen (%d Bytes)", EAST_PATH.stat().st_size)
+    return EAST_PATH
 
 
 def _get_net():
     """EAST-Netz pro Thread (thread-safe für parallele Verarbeitung)."""
     net = getattr(_local, "net", None)
     if net is None:
-        net = cv2.dnn.readNet(str(EAST_PATH))
+        path = ensure_east_model()
+        net = cv2.dnn.readNet(str(path))
         _local.net = net
     return net
 
