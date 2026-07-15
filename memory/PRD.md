@@ -120,6 +120,17 @@ mehrtausendfach verkauft → muss top & professionell sein.
   (Playwright). Verifiziert: customerId-URL, sid-URL, Zahl, home.mobile.de → alle liefern die ID.
 - Getestet: iteration_5.json — Backend 6/6, Frontend 100%.
 
+## Update 7 (Werbkennzeichen-Ersatz pro Verkäufer) — Juli 2026
+- **Feature:** Neuer Verkäufer „Khorand Motors" hat Werbkennzeichen (Fremd-Schild „…khorand-motors.de")
+  auf den Autos. Pipeline erkennt das Kennzeichen (EAST-Textcluster im unteren Bereich + Upscale-Pass,
+  Union-Find-Clustering) und überdeckt es mit dem MR-Autohaus-Schild (`assets/mr_plate.png`, KI-generiert).
+- **Per-Verkäufer-Schalter `replace_plate`** (SellerIn default True → neue Verkäufer automatisch an;
+  Karimpour bleibt False = EU-Kennzeichen weichzeichnen). UI: Checkbox im Formular + pro Verkäufer.
+  `PIPELINE_VERSION=3` erzwingt Neuverarbeitung.
+- Verifiziert: iteration_6.json (Flow 100%), Overlay-Qualität manuell an Front-/Heck-Bildern geprüft.
+- **Offen/Hinweis:** Das Beachflag-Branding an der Wand (blau, kein Gold) wird NICHT entfernt (anderer Stil
+  als Karimpour-Gold-Gate). Bei Bedarf separat lösen.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
