@@ -124,7 +124,7 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
     plates_total = blocked_total = added = updated = removed = 0
     try:
         loop = asyncio.get_event_loop()
-        search_url = seller.get("search_url") or sid_resolver.build_search_url(seller["sid"])
+        search_url = sid_resolver.build_search_url(seller["sid"])
         cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit)
         ev("info", f"{len(cars)} Fahrzeuge von Apify erhalten")
 

@@ -53,4 +53,5 @@ def resolve_sid(url: str) -> str | None:
 
 
 def build_search_url(sid: str) -> str:
-    return f"https://suchen.mobile.de/fahrzeuge/search.html?dam=false&isSearchRequest=true&sid={sid}"
+    # Kein dam-Filter (sonst werden Unfall-/Schadensfahrzeuge ausgeschlossen) -> alle Inserate des Verkäufers
+    return f"https://suchen.mobile.de/fahrzeuge/search.html?isSearchRequest=true&sid={sid}"
