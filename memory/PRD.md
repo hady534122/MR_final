@@ -131,6 +131,19 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - **Offen/Hinweis:** Das Beachflag-Branding an der Wand (blau, kein Gold) wird NICHT entfernt (anderer Stil
   als Karimpour-Gold-Gate). Bei Bedarf separat lösen.
 
+## Update 8 (Produktions-Import-Absturz — OOM-Fix) — Juli 2026
+- **Diagnose (über öffentliche Live-API + /api/admin/progress):** Live-Import startete, Apify lieferte
+  17 Fahrzeuge, danach Absturz bei Auto 1 → Phase sprang auf „Bereit" (=Startup) → **Pod-Neustart**.
+  Ursache: Bildverarbeitung lief mit **6 parallelen Threads**, jeder mit eigener EAST-DNN-Kopie →
+  Speicher überschritt das kleinere RAM-Limit der Produktion → **OOM-Kill**.
+- **Fix (env-steuerbar, kein Deploy-Config-Zwang):**
+  - `_img_executor` Worker: `IMG_WORKERS` default **2** (statt 6) → ~2 EAST-Kopien statt 6.
+  - `cv2.setNumThreads(CV2_THREADS default 1)` → weniger CPU-Spitzen/Liveness-Neustarts.
+  - `sellers_map()` mit `.limit(500)` (Deployment-Warnung).
+- Es ist NICHT die Code-Weiterleitung/Routing (Apify + Bild-Speichern funktionieren live).
+- Verifiziert: iteration_7.json — Reprocess (17/17) bei 2 Workern in ~2,5 Min, kein Regressionsfehler.
+  Endgültige OOM-Bestätigung erst nach Redeploy in Produktion.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
