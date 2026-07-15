@@ -40,7 +40,7 @@ _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "2"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "3"))
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",
@@ -172,7 +172,8 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
                                  "current": i, "total": len(cars), "run_id": run_id, "trigger": trigger,
                                  "seller": seller["name"], "events": events, "started_at": started.isoformat()})
                 # Alle Bilder eines Fahrzeugs PARALLEL verarbeiten
-                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True)
+                rp = seller.get("replace_plate", False)
+                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp)
                          for idx, url in enumerate(src_images)]
                 results = await asyncio.gather(*tasks) if tasks else []
                 media = []
@@ -301,6 +302,7 @@ async def run_reprocess(trigger="reprocess"):
         started = datetime.now(timezone.utc)
         cars = await db.cars.find({}).to_list(5000)
         total = len(cars)
+        smap = await sellers_map()
         loop = asyncio.get_event_loop()
         await _progress({"running": True, "phase": "Bilder werden neu bearbeitet…", "current": 0,
                          "total": total, "run_id": run_id, "trigger": trigger, "events": [],
@@ -312,7 +314,8 @@ async def run_reprocess(trigger="reprocess"):
             if not src_images:
                 src_images = [m.get("source") for m in (car.get("media") or []) if m.get("source")]
             imgproc.delete_car_images(ad_id)
-            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True)
+            rp = (smap.get(car.get("seller_id")) or {}).get("replace_plate", False)
+            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp)
                      for idx, url in enumerate(src_images)]
             results = await asyncio.gather(*tasks) if tasks else []
             media = []
@@ -385,6 +388,7 @@ class SellerIn(BaseModel):
     url: str
     markup_percent: float = 0.0
     round_to: int = 100
+    replace_plate: bool = True
 
 
 class SellerUpdate(BaseModel):
@@ -392,6 +396,7 @@ class SellerUpdate(BaseModel):
     markup_percent: float | None = None
     round_to: int | None = None
     active: bool | None = None
+    replace_plate: bool | None = None
 
 
 @api_router.get("/admin/sellers")
@@ -412,6 +417,7 @@ async def add_seller(payload: SellerIn):
         "id": str(uuid.uuid4())[:8], "name": payload.name, "input_url": payload.url,
         "sid": sid, "search_url": sid_resolver.build_search_url(sid),
         "markup_percent": payload.markup_percent, "round_to": payload.round_to,
+        "replace_plate": payload.replace_plate,
         "active": True, "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.sellers.insert_one(dict(seller))

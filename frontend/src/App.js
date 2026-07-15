@@ -434,7 +434,7 @@ function CarsPanel() {
 
 function SellersPanel({ status }) {
   const [sellers, setSellers] = useState([]);
-  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100 });
+  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const load = () => axios.get(`${API}/admin/sellers`).then((r) => setSellers(r.data.sellers));
@@ -445,11 +445,12 @@ function SellersPanel({ status }) {
     setBusy(true); setMsg("Verkäufer wird geprüft…");
     try {
       await axios.post(`${API}/admin/sellers`, { ...form, markup_percent: parseFloat(form.markup_percent), round_to: parseInt(form.round_to) });
-      setForm({ name: "", url: "", markup_percent: 0, round_to: 100 }); setMsg("Verkäufer hinzugefügt ✓"); load();
+      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true }); setMsg("Verkäufer hinzugefügt ✓"); load();
     } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
     setBusy(false);
   };
   const saveMarkup = async (id, markup, round_to) => { await axios.put(`${API}/admin/sellers/${id}`, { markup_percent: parseFloat(markup), round_to: parseInt(round_to) }); load(); };
+  const savePlate = async (id, replace_plate) => { await axios.put(`${API}/admin/sellers/${id}`, { replace_plate }); load(); };
   const del = async (id) => { if (window.confirm("Verkäufer + zugehörige Fahrzeuge löschen?")) { await axios.delete(`${API}/admin/sellers/${id}`); load(); } };
   const runImport = async (id, limit) => { await axios.post(`${API}/admin/sellers/${id}/sync${limit ? `?limit=${limit}` : ""}`); setMsg(`${limit ? "Test-" : "Voll-"}Import gestartet…`); };
 
@@ -466,6 +467,10 @@ function SellersPanel({ status }) {
           <button className="btn-gold" data-testid="seller-add-btn" onClick={add} disabled={busy} style={{ padding: "10px 18px" }}>Hinzufügen</button>
         </div>
         {msg && <div style={{ marginTop: 10, fontSize: 13, color: "var(--gold-bright)" }}>{msg}</div>}
+        <label style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--silver)", cursor: "pointer" }}>
+          <input type="checkbox" data-testid="seller-replace-plate" checked={form.replace_plate} onChange={(e) => setForm({ ...form, replace_plate: e.target.checked })} />
+          Werbkennzeichen automatisch durch MR-Autohaus-Schild ersetzen
+        </label>
         <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
           Tipp: Händler-Link (z. B. home.mobile.de/NAME), der Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder einfach die Verkäufer-Nummer funktionieren.
         </div>
@@ -484,6 +489,10 @@ function SellersPanel({ status }) {
                 <span style={{ fontSize: 11, color: "var(--muted)" }}>Aufschlag</span>
                 <input data-testid={`seller-markup-${s.id}`} type="number" defaultValue={s.markup_percent} style={{ width: 70 }}
                   onBlur={(e) => saveMarkup(s.id, e.target.value, s.round_to)} /> %
+                <label style={{ marginLeft: 14, display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--silver)", cursor: "pointer" }}>
+                  <input type="checkbox" data-testid={`seller-plate-${s.id}`} checked={!!s.replace_plate} onChange={(e) => savePlate(s.id, e.target.checked)} />
+                  MR-Kennzeichen
+                </label>
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>

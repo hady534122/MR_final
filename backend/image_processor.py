@@ -13,6 +13,7 @@ import httpx
 
 ROOT_DIR = Path(__file__).parent
 LOGO_PATH = ROOT_DIR / "assets" / "mr_logo.png"
+MR_PLATE_PATH = ROOT_DIR / "assets" / "mr_plate.png"
 # WICHTIG: außerhalb von /app/backend, sonst löst jeder Bild-Schreibvorgang
 # den Uvicorn-Hot-Reload aus und bricht den laufenden Import ab.
 MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/app/media/cars"))
@@ -201,7 +202,95 @@ def _has_foreign_branding(bgr, box, thresh=0.004):
     return float((gold > 0).mean()) > thresh
 
 
-def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict | None:
+_mr_plate_cache = None
+
+
+def _get_mr_plate():
+    global _mr_plate_cache
+    if _mr_plate_cache is None and MR_PLATE_PATH.exists():
+        _mr_plate_cache = Image.open(MR_PLATE_PATH).convert("RGBA")
+    return _mr_plate_cache
+
+
+def _plate_text_boxes(bgr, ai_clean):
+    """Textboxen für die Kennzeichen-Erkennung: Vollbild + hochskalierter unterer Bereich
+    (kleine/schräge Werbkennzeichen werden sonst nicht erkannt)."""
+    H, W = bgr.shape[:2]
+    out = list(ai_clean.detect_text_boxes(bgr, conf=0.3))
+    zy0, zy1 = int(0.45 * H), int(0.95 * H)
+    zx0, zx1 = int(0.02 * W), int(0.98 * W)
+    crop = bgr[zy0:zy1, zx0:zx1]
+    if crop.size:
+        up = cv2.resize(crop, None, fx=2.2, fy=2.2, interpolation=cv2.INTER_CUBIC)
+        for (x, y, w, h) in ai_clean.detect_text_boxes(up, conf=0.3):
+            out.append((zx0 + int(x / 2.2), zy0 + int(y / 2.2), int(w / 2.2), int(h / 2.2)))
+    return out
+
+
+def _detect_ad_plate(bgr, ai_clean):
+    """Findet das (Werbe-)Kennzeichen als horizontales Textcluster im unteren Fahrzeugbereich."""
+    H, W = bgr.shape[:2]
+    cand = [(x, y, w, h) for (x, y, w, h) in _plate_text_boxes(bgr, ai_clean)
+            if 0.48 <= (y + h / 2) / H <= 0.96 and 0.06 <= (x + w / 2) / W <= 0.94
+            and h < 0.06 * H and w < 0.35 * W]
+    n = len(cand)
+    if not n:
+        return None
+    par = list(range(n))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+
+    for i in range(n):
+        xi, yi, wi, hi = cand[i]
+        cyi = yi + hi / 2
+        for j in range(i + 1, n):
+            xj, yj, wj, hj = cand[j]
+            gap_x = max(0, max(xi, xj) - min(xi + wi, xj + wj))
+            if gap_x < 0.045 * W and abs(cyi - (yj + hj / 2)) < 0.05 * H:
+                par[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(cand[i])
+    best = None
+    for g in groups.values():
+        xs0 = min(b[0] for b in g)
+        ys0 = min(b[1] for b in g)
+        xs1 = max(b[0] + b[2] for b in g)
+        ys1 = max(b[1] + b[3] for b in g)
+        ww, hh = xs1 - xs0, ys1 - ys0
+        ar = ww / max(1, hh)
+        if ww < 0.05 * W or ww > 0.42 * W or ar < 1.4 or ar > 9:
+            continue
+        score = ww * (1.0 if hh >= 0.028 * H else 0.7)
+        if best is None or score > best[0]:
+            best = (score, (xs0, ys0, ww, hh))
+    return best[1] if best else None
+
+
+def _overlay_mr_plate(bgr, box):
+    """Ersetzt den erkannten Kennzeichen-Bereich durch das MR-Werbschild."""
+    plate = _get_mr_plate()
+    if plate is None:
+        return bgr, False
+    H, W = bgr.shape[:2]
+    x, y, w, h = box
+    ar = plate.size[0] / plate.size[1]
+    cx = x + w / 2
+    cy = y + h / 2 + h * 0.10
+    pw = int(max(w * 1.55, 0.11 * W))
+    ph = int(pw / ar)
+    p = plate.resize((pw, ph), Image.LANCZOS)
+    base = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)).convert("RGBA")
+    base.alpha_composite(p, (int(cx - pw / 2), int(cy - ph / 2)))
+    return cv2.cvtColor(np.array(base.convert("RGB")), cv2.COLOR_RGB2BGR), True
+
+
+def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
+                  replace_plate: bool = False) -> dict | None:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
@@ -240,15 +329,21 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict 
         cleaned, n_text = bgr, 0
 
     plate_count = 0
-    for (px, py, pw, ph) in _detect_plates(cleaned):
-        area = pw * ph
-        cy = (py + ph / 2) / h
-        if area > w * h * 0.03 or pw > w * 0.30 or ph > h * 0.09:
-            continue
-        if not (0.55 <= cy <= 0.93):
-            continue
-        _pixelate_region(cleaned, (px, py, pw, ph))
-        plate_count += 1
+    plate_replaced = False
+    if replace_plate:
+        adbox = _detect_ad_plate(cleaned, ai_clean)
+        if adbox:
+            cleaned, plate_replaced = _overlay_mr_plate(cleaned, adbox)
+    if not plate_replaced:
+        for (px, py, pw, ph) in _detect_plates(cleaned):
+            area = pw * ph
+            cy = (py + ph / 2) / h
+            if area > w * h * 0.03 or pw > w * 0.30 or ph > h * 0.09:
+                continue
+            if not (0.55 <= cy <= 0.93):
+                continue
+            _pixelate_region(cleaned, (px, py, pw, ph))
+            plate_count += 1
 
     base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
     logo_size = max(90, int(w * 0.13))
@@ -263,16 +358,18 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict 
         "blocked": False,
         "path": f"cars/{out_name}",
         "plates_blurred": plate_count,
+        "plate_replaced": plate_replaced,
         "text_removed": n_text,
         "text_area": scan_res["text_area"],
     }
 
 
-def process_from_url(url: str, ad_id: str, idx: int = 0, scan: bool = True) -> dict | None:
+def process_from_url(url: str, ad_id: str, idx: int = 0, scan: bool = True,
+                     replace_plate: bool = False) -> dict | None:
     data = download_image(url)
     if not data:
         return None
-    return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan)
+    return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan, replace_plate=replace_plate)
 
 
 def delete_car_images(ad_id: str):
