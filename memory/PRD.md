@@ -109,6 +109,17 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - **Verifiziert:** Apify-Zählprüfung liefert 17 (inkl. Jaguar); Voll-Import Preview = 17 Fahrzeuge,
   Jaguar-Bilder sauber bearbeitet.
 
+## Update 6 (Zeitplan konfigurierbar + Verkäufer-URL-Erkennung) — Juli 2026
+- **Feature — Auto-Import-Zeiten im Admin änderbar:** meta `_id="schedule"` {hours:[…], minute}.
+  `GET/PUT /api/admin/schedule` (Dedupe+Sortierung, leere Liste → 400). `apply_schedule()` setzt die
+  APScheduler-Cron-Jobs live neu; Startup liest die Zeiten aus der DB. Admin → Einstellungen: Zeit-Chips
+  hinzufügen/entfernen + Minute; Dashboard zeigt Zeiten dynamisch.
+- **Bugfix — „Verkäufer-URL wird nicht erkannt":** `scraper.resolve_sid` suchte nur `sid=`. Moderne
+  mobile.de-Händlerseiten liefern die ID als `customerId` (= dieselbe Nummer). Jetzt erkannt:
+  `sid|customerId|dealerId|sellerId` in der URL, reine Zahl, sowie `customerId` aus dem Seiten-HTML
+  (Playwright). Verifiziert: customerId-URL, sid-URL, Zahl, home.mobile.de → alle liefern die ID.
+- Getestet: iteration_5.json — Backend 6/6, Frontend 100%.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
