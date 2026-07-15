@@ -1,0 +1,29 @@
+{
+  "summary": "Validated new AI image reprocess pipeline end-to-end. POST /api/admin/reprocess returns {status:'started'}; concurrent call returns 'already_running'. Progress endpoint transitions running=true (phase 'Neu bearbeitet X/Y') -> running=false (phase 'Neu-Bearbeitung abgeschlossen'). Full reprocess of 10 cars completed in ~80s. All 182 gallery images across 10 cars return HTTP 200 from /api/media/cars/... Home grid shows all 10 cars with images loaded (naturalWidth=1600). Detail page /fahrzeug/459855460 renders detail-image (data-testid) plus 19 media images all loaded. Admin dashboard shows 'Bilder neu bearbeiten (KI)' reprocess-btn (enabled when idle). Import tab and admin regression buttons still present.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/admin/settings + GET /api/cars", "issue": "Global markup_percent update returns 200 but display_price of cars without price_override does not immediately reflect the new markup (observed 19900 vs expected 23900 for base 19890 at 20%). Pre-existing behavior, unrelated to reprocess feature - markup likely applied only on next sync, not recomputed on read."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_backend.py",
+    "/app/test_reports/pytest/reprocess_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Investigate whether markup_percent should apply live on read or only on next sync; test_settings_markup_applies expects live application."
+  ],
+  "critical_code_review_comments": [],
+  "updated_files": [],
+  "success_rate": {"backend": "90% (9/10 pytest; the 1 failure is pre-existing markup, not reprocess)", "frontend": "100%"},
+  "seed_data_creation": "None (reused existing 10 cars in DB)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Reprocess feature works: POST /api/admin/reprocess -> started/already_running, progress polls correctly, images all HTTP 200. Home car cards use data-testid='car-card-{ad_id}' (not plain 'car-card'). Detail image data-testid='detail-image' works. Pre-existing markup test in test_backend.py::test_settings_markup_applies failing (unrelated to this iteration).",
+  "rca of the issue": "N/A - this was a feature-validation run; the previously reported AI branding/car-damage bug has been fixed per main agent. Functional flow (endpoints + image serving + UI rendering) confirmed working."
+}

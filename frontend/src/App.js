@@ -638,6 +638,11 @@ function Admin() {
               {ls.finished_at && <>Letzter Import: {new Date(ls.finished_at).toLocaleString("de-DE")} · Dauer {ls.duration_sec}s · {ls.plates_blurred ?? 0} Kennzeichen · {ls.blocked_images ?? 0} Bilder gesperrt.</>}
             </div>
           </div>
+          <button className="btn-gold" data-testid="reprocess-btn" disabled={status?.running} onClick={async () => {
+            if (window.confirm("Alle Bilder mit der aktuellen KI neu bearbeiten? (kein Apify-Abruf nötig, dauert einige Minuten)")) {
+              await axios.post(`${API}/admin/reprocess`); setTimeout(load, 1500);
+            }
+          }} style={{ marginTop: 16, marginRight: 10 }}>Bilder neu bearbeiten (KI)</button>
           <button className="btn-ghost" data-testid="reset-cars-btn" onClick={async () => {
             if (window.confirm("Wirklich ALLE importierten Fahrzeuge löschen? (Verkäufer bleiben erhalten)")) {
               await axios.post(`${API}/admin/reset`); load();

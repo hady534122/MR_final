@@ -150,26 +150,10 @@ def _detect_eu_plates(bgr) -> list:
 
 
 def _detect_plates(bgr) -> list:
-    """Kennzeichen erkennen: EU-Blau-Streifen (zuverlässig) + Haar-Cascade (konservativ)."""
-    h, w = bgr.shape[:2]
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    scored = []
-    for c in _get_cascades():
-        try:
-            found = c.detectMultiScale(
-                gray, scaleFactor=1.05, minNeighbors=12,
-                minSize=(int(w * 0.07), int(h * 0.02)),
-                maxSize=(int(w * 0.32), int(h * 0.14)),
-            )
-            for (x, y, ww, hh) in found:
-                ar = ww / float(hh) if hh else 0
-                if 3.0 <= ar <= 6.0 and (y + hh / 2) > h * 0.35:
-                    scored.append((ww * hh, (int(x), int(y), int(ww), int(hh))))
-        except Exception:
-            pass
-    scored.sort(reverse=True)
-    boxes = [b for _, b in scored[:2]] + _detect_eu_plates(bgr)
-    return _iou_merge(boxes)
+    """Kennzeichen NUR über den markanten EU-Blau-Streifen erkennen — sehr zuverlässig
+    und kaum Fehltreffer am Fahrzeug. Haar-Cascade wurde entfernt (verpixelte fälschlich
+    Räder/Grill/Karosserie)."""
+    return _iou_merge(_detect_eu_plates(bgr))
 
 
 def _pixelate_region(bgr, box, pad=0.12):
@@ -185,6 +169,36 @@ def _pixelate_region(bgr, box, pad=0.12):
     k = max(15, ((x1 - x0) // 6) | 1)
     blurred = cv2.GaussianBlur(roi, (k, k), 0)
     bgr[y0:y1, x0:x1] = blurred
+
+
+def _zone_is_flat(bgr, box, thresh=0.10):
+    """True, wenn die Zone überwiegend glatte Studio-Wand ist (wenig Kanten/Textur).
+    Nur dann ist Inpainting unsichtbar — so werden texturierte Auto-/Innenraum-Bereiche
+    zuverlässig geschützt und nur das Fremd-Branding auf der Wand entfernt."""
+    x, y, w, h = box
+    H, W = bgr.shape[:2]
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(W, x + w), min(H, y + h)
+    roi = bgr[y0:y1, x0:x1]
+    if roi.size == 0:
+        return False
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 40, 120)
+    return float((edges > 0).mean()) < thresh
+
+
+def _has_foreign_branding(bgr, box, thresh=0.004):
+    """True, wenn die Zone das goldene Fremd-Branding (Logo/Slogan) enthält.
+    So wird NUR bei tatsächlich vorhandenem Branding inpaintet — Innenraum/Karosserie
+    ohne Branding bleibt komplett unberührt."""
+    x, y, w, h = box
+    H, W = bgr.shape[:2]
+    roi = bgr[max(0, y):min(H, y + h), max(0, x):min(W, x + w)]
+    if roi.size == 0:
+        return False
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, np.array([12, 70, 110]), np.array([40, 255, 255]))
+    return float((gold > 0).mean()) > thresh
 
 
 def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict | None:
@@ -211,10 +225,15 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True) -> dict 
         return {"blocked": True, "reason": scan_res["reason"],
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
 
-    extra = [
-        (0, 0, int(w * 0.24), int(h * 0.26)),              # oben links (Fremd-Grafiklogo)
-        (int(w * 0.30), 0, int(w * 0.40), int(h * 0.11)),  # oben mitte (www-Wasserzeichen)
+    # Fremd-Branding-Zonen (fester Studio-Rahmen): oben-links Grafiklogo + Slogan/Text.
+    # Nur inpainten, wenn die Zone glatte Wand ist (schützt Innenraum/Karosserie).
+    brand_zones = [
+        (0, 0, int(w * 0.20), int(h * 0.26)),
+        (int(w * 0.20), int(h * 0.03), int(w * 0.46), int(h * 0.21)),
     ]
+    extra = [z for z in brand_zones if _zone_is_flat(bgr, z) and _has_foreign_branding(bgr, z)]
+
+    # KI-Bereinigung: Fremd-Overlay-Text im oberen Rand + geprüfte Branding-Zonen
     try:
         cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra, full_boxes=full_boxes)
     except Exception:

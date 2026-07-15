@@ -39,6 +39,8 @@ _img_executor = ThreadPoolExecutor(max_workers=6)
 _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
+# Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "2"))
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",
@@ -134,7 +136,8 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
             src_images = (car.get("source_images") or [])[:MAX_IMAGES]
 
             prev_src = existing.get("source_images", []) if existing else []
-            reuse = existing and prev_src == src_images and existing.get("media")
+            reuse = (existing and prev_src == src_images and existing.get("media")
+                     and existing.get("pipeline_version") == PIPELINE_VERSION)
 
             if reuse:
                 media = existing["media"]
@@ -171,7 +174,7 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
             blocked_total += car_blocked
 
             doc = {**car, "seller_id": seller["id"], "seller_name": seller["name"],
-                   "media": media, "images": images,
+                   "media": media, "images": images, "pipeline_version": PIPELINE_VERSION,
                    "processed_image_url": images[0] if images else None,
                    "active": True, "last_seen": started.isoformat(), "updated_at": started.isoformat()}
             if existing:
@@ -264,6 +267,54 @@ async def run_single(seller_id, limit, trigger):
         if not s:
             return {"status": "error", "error": "Verkäufer nicht gefunden"}
         return await run_seller_sync(s, limit, trigger)
+
+
+async def run_reprocess(trigger="reprocess"):
+    """Bearbeitet die Bilder ALLER vorhandenen Fahrzeuge mit der aktuellen KI-Pipeline neu
+    (aus den gespeicherten Quell-URLs) — ohne erneuten Apify-Abruf."""
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    async with _sync_lock:
+        run_id = str(uuid.uuid4())[:8]
+        started = datetime.now(timezone.utc)
+        cars = await db.cars.find({}).to_list(5000)
+        total = len(cars)
+        loop = asyncio.get_event_loop()
+        await _progress({"running": True, "phase": "Bilder werden neu bearbeitet…", "current": 0,
+                         "total": total, "run_id": run_id, "trigger": trigger, "events": [],
+                         "started_at": started.isoformat()})
+        done = 0
+        for car in cars:
+            ad_id = car["ad_id"]
+            src_images = (car.get("source_images") or [])[:MAX_IMAGES]
+            if not src_images:
+                src_images = [m.get("source") for m in (car.get("media") or []) if m.get("source")]
+            imgproc.delete_car_images(ad_id)
+            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True)
+                     for idx, url in enumerate(src_images)]
+            results = await asyncio.gather(*tasks) if tasks else []
+            media = []
+            for url, m in zip(src_images, results):
+                if m is None:
+                    continue
+                if m.get("blocked"):
+                    media.append({"source": url, "path": None, "blocked": True, "auto": True,
+                                  "reason": m.get("reason"), "plates": 0})
+                else:
+                    media.append({"source": url, "path": m["path"], "blocked": False, "auto": False,
+                                  "plates": m.get("plates_blurred", 0), "text_removed": m.get("text_removed", 0)})
+            images = [m["path"] for m in media if not m.get("blocked") and m.get("path")]
+            await db.cars.update_one({"ad_id": ad_id}, {"$set": {
+                "media": media, "images": images, "pipeline_version": PIPELINE_VERSION,
+                "processed_image_url": images[0] if images else None}})
+            done += 1
+            await _progress({"running": True, "phase": f"Neu bearbeitet {done}/{total}: {car.get('title','')[:34]}",
+                             "current": done, "total": total, "run_id": run_id, "trigger": trigger,
+                             "events": [], "started_at": started.isoformat()})
+        await _progress({"running": False, "phase": "Neu-Bearbeitung abgeschlossen", "current": total,
+                         "total": total, "run_id": run_id, "trigger": trigger, "events": [],
+                         "started_at": started.isoformat()})
+        return {"status": "done", "reprocessed": total}
 
 
 # ---------------- Public ----------------
@@ -553,6 +604,14 @@ async def trigger_sync(background_tasks: BackgroundTasks):
     if _sync_lock.locked():
         return {"status": "already_running"}
     background_tasks.add_task(run_all_sellers, "manual")
+    return {"status": "started"}
+
+
+@api_router.post("/admin/reprocess")
+async def reprocess_all(background_tasks: BackgroundTasks):
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    background_tasks.add_task(run_reprocess, "reprocess")
     return {"status": "started"}
 
 
