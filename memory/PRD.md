@@ -85,6 +85,22 @@ mehrtausendfach verkauft → muss top & professionell sein.
   Uvicorn-PID blieb konstant (KEIN Reload-Loop), 20 Bilder verarbeitet & über `/api/media`
   ausgeliefert (HTTP 200). Öffentliche Galerie zeigt Fahrzeug korrekt.
 
+## Update 4 (KI fasst das Auto nicht mehr an) — Juli 2026
+- **Problem:** KI beschädigte das Fahrzeug (Innenraum/Karosserie verschmiert), weil blinde feste
+  Inpaint-Zonen + aggressive Kennzeichen-/Text-Logik unabhängig vom Inhalt angewandt wurden.
+- **Neue Regel — Inpainting NUR bei glatter Wand UND vorhandenem Fremd-Branding:**
+  - `image_processor._zone_is_flat()` (Canny-Kantenanteil < 0.10) → nur glatte Studio-Wand.
+  - `image_processor._has_foreign_branding()` (goldener HSV-Anteil > 0.4%) → nur wenn das goldene
+    Fremd-Logo/Slogan wirklich in der Zone ist. Beide Gates müssen erfüllt sein.
+  - Feste Blind-Zonen entfernt; `ai_clean.ai_clean()` inpaintet nur schmalen oberen Rand,
+    kleine Text-Höhen; Kennzeichen-Zonen-Inpaint & 2×-Upscale-Pass entfernt.
+  - `_detect_plates()` nur noch EU-Blau-Streifen (Haar-Cascade entfernt → keine Fehltreffer an Rad/Grill).
+  - Verifiziert an Exterieur (Branding entfernt, Auto unberührt) + Innenraum (komplett unangetastet).
+- **Neu:** `POST /api/admin/reprocess` + Admin-Button „Bilder neu bearbeiten (KI)" — bearbeitet alle
+  vorhandenen Autos aus gespeicherten Quell-URLs neu, OHNE Apify-Abruf. `pipeline_version` erzwingt
+  außerdem Neuverarbeitung beim nächsten Import.
+- Getestet: iteration_4.json — Reprocess-Flow + Bild-Anzeige 100%.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
