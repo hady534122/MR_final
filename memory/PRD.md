@@ -101,6 +101,14 @@ mehrtausendfach verkauft → muss top & professionell sein.
   außerdem Neuverarbeitung beim nächsten Import.
 - Getestet: iteration_4.json — Reprocess-Flow + Bild-Anzeige 100%.
 
+## Update 5 (Fehlendes Auto — Schadensfahrzeug-Filter) — Juli 2026
+- **Ursache gefunden:** Ein Auto fehlte (16 statt 17), weil die Such-URL den Filter `dam=false`
+  enthielt → schloss Schadens-/Unfallfahrzeuge aus. Konkret fehlte „Jaguar F-Pace … *Motorschaden*".
+- **Fix:** `scraper.build_search_url()` ohne `dam`-Filter → holt ALLE Inserate (jeder Zustand).
+  `server.run_seller_sync` baut die Such-URL jetzt bei jedem Import frisch (ignoriert alte gespeicherte URL).
+- **Verifiziert:** Apify-Zählprüfung liefert 17 (inkl. Jaguar); Voll-Import Preview = 17 Fahrzeuge,
+  Jaguar-Bilder sauber bearbeitet.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige
