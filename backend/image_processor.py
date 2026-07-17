@@ -294,7 +294,7 @@ def _overlay_mr_plate(bgr, box):
 
 
 def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
-                  replace_plate: bool = False) -> dict | None:
+                  replace_plate: bool = False, remove_bg_text: bool = False) -> dict | None:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
@@ -317,6 +317,16 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
     if scan and scan_res["block"]:
         return {"blocked": True, "reason": scan_res["reason"],
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
+
+    # Große fremde Gebäudeschilder/Logos im Hintergrund ZUERST auf dem Originalbild
+    # entfernen (PP-OCR + LaMa) — beste Erkennungsqualität, bevor die feine Top-Band-
+    # Retusche läuft. Nur für markierte Verkäufer (Autos vor Gebäuden mit Leuchtschriften).
+    bg_removed = 0
+    if remove_bg_text:
+        try:
+            bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+        except Exception:
+            bg_removed = 0
 
     # Fremd-Branding-Zonen (fester Studio-Rahmen): oben-links Grafiklogo + Slogan/Text.
     # Nur inpainten, wenn die Zone glatte Wand ist (schützt Innenraum/Karosserie).
@@ -364,16 +374,35 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
         "plates_blurred": plate_count,
         "plate_replaced": plate_replaced,
         "text_removed": n_text,
+        "bg_text_removed": bg_removed,
         "text_area": scan_res["text_area"],
     }
 
 
 def process_from_url(url: str, ad_id: str, idx: int = 0, scan: bool = True,
-                     replace_plate: bool = False) -> dict | None:
+                     replace_plate: bool = False, remove_bg_text: bool = False) -> dict | None:
     data = download_image(url)
     if not data:
         return None
-    return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan, replace_plate=replace_plate)
+    return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan,
+                         replace_plate=replace_plate, remove_bg_text=remove_bg_text)
+
+
+def retouch_image(ad_id: str, idx: int, boxes: list) -> dict | None:
+    """Manuelle Retusche: entfernt benutzergezogene Bereiche im bereits bearbeiteten Bild via LaMa."""
+    path = MEDIA_DIR / f"{ad_id}_{idx}.jpg"
+    if not path.exists():
+        return None
+    img = cv2.imread(str(path))
+    if img is None:
+        return None
+    import ai_clean
+    try:
+        out = ai_clean.retouch(img, boxes)
+    except Exception:
+        return None
+    cv2.imwrite(str(path), out, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    return {"path": f"cars/{ad_id}_{idx}.jpg"}
 
 
 def delete_car_images(ad_id: str):

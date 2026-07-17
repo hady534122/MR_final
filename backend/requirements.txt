@@ -36,3 +36,6 @@ pillow==12.3.0
 httpx==0.28.1
 opencv-python-headless==4.10.0.84
 numpy>=1.26.0
+onnxruntime==1.27.0
+pyclipper==1.4.0
+shapely==2.1.2

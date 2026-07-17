@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from "react-router-dom";
 import axios from "axios";
-import { Phone, MessageCircle, Gauge, Calendar, Fuel, Zap, ArrowLeft, RefreshCw, ShieldCheck, MapPin, Filter } from "lucide-react";
+import { Phone, MessageCircle, Gauge, Calendar, Fuel, Zap, ArrowLeft, RefreshCw, ShieldCheck, MapPin, Filter, Eraser, X, Undo2, Wand2 } from "lucide-react";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -372,9 +372,80 @@ function ImportPanel({ status, onSync }) {
   );
 }
 
+function RetouchModal({ adId, item, onClose, onDone }) {
+  const [boxes, setBoxes] = useState([]);
+  const [cur, setCur] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [url, setUrl] = useState(item.url);
+  const ref = useRef(null);
+
+  const norm = (e) => {
+    const r = ref.current.getBoundingClientRect();
+    return {
+      x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+      y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+    };
+  };
+  const down = (e) => { e.preventDefault(); const p = norm(e); setCur({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); };
+  const move = (e) => { if (!cur) return; const p = norm(e); setCur({ ...cur, x1: p.x, y1: p.y }); };
+  const up = () => {
+    if (!cur) return;
+    const w = Math.abs(cur.x1 - cur.x0), h = Math.abs(cur.y1 - cur.y0);
+    if (w > 0.01 && h > 0.01) setBoxes([...boxes, [Math.min(cur.x0, cur.x1), Math.min(cur.y0, cur.y1), w, h]]);
+    setCur(null);
+  };
+  const apply = async () => {
+    if (!boxes.length) { setErr("Bitte zuerst Bereiche markieren (mit der Maus ziehen)."); return; }
+    setBusy(true); setErr("");
+    try {
+      const r = await axios.post(`${API}/admin/cars/${adId}/images/${item.idx}/retouch`, { boxes });
+      const newItem = (r.data.media_public || []).find((m) => m.idx === item.idx);
+      if (newItem) setUrl(newItem.url);
+      setBoxes([]);
+      onDone(r.data);
+    } catch (e) { setErr(e.response?.data?.detail || "Retusche fehlgeschlagen"); }
+    setBusy(false);
+  };
+  const boxStyle = (x, y, w, h) => ({
+    position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+    border: "2px solid var(--gold)", background: "rgba(198,160,74,0.25)", pointerEvents: "none",
+  });
+
+  return (
+    <div data-testid="retouch-modal" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.88)", display: "grid", placeItems: "center", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} className="spec-chip" style={{ padding: 18, maxWidth: "94vw" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
+          <div>
+            <div className="font-head" style={{ fontWeight: 700, fontSize: 16 }}>KI-Retusche — Bereiche entfernen</div>
+            <div style={{ color: "var(--muted)", fontSize: 12 }}>Ziehe Rechtecke über störende Schilder/Logos/Texte, dann „Entfernen".</div>
+          </div>
+          <button data-testid="retouch-close" className="btn-ghost" onClick={onClose} style={{ padding: "6px 10px" }}><X size={16} /></button>
+        </div>
+        <div ref={ref} onMouseDown={down} onMouseMove={move} onMouseUp={up} onMouseLeave={up}
+          style={{ position: "relative", display: "inline-block", cursor: "crosshair", userSelect: "none", lineHeight: 0, maxWidth: "100%" }}>
+          <img src={img(url)} alt="" draggable={false} data-testid="retouch-image" style={{ display: "block", maxWidth: "100%", maxHeight: "64vh", pointerEvents: "none" }} />
+          {boxes.map((b, i) => <div key={i} style={boxStyle(b[0], b[1], b[2], b[3])} />)}
+          {cur && <div style={boxStyle(Math.min(cur.x0, cur.x1), Math.min(cur.y0, cur.y1), Math.abs(cur.x1 - cur.x0), Math.abs(cur.y1 - cur.y0))} />}
+          {busy && <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", background: "rgba(0,0,0,0.55)" }}><div className="spinner" /></div>}
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <button data-testid="retouch-apply" className="btn-gold" onClick={apply} disabled={busy || !boxes.length} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Wand2 size={16} />{busy ? "KI arbeitet…" : `Entfernen (${boxes.length})`}
+          </button>
+          <button data-testid="retouch-undo" className="btn-ghost" onClick={() => setBoxes(boxes.slice(0, -1))} disabled={busy || !boxes.length} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Undo2 size={15} /> Rückgängig</button>
+          <button data-testid="retouch-clear" className="btn-ghost" onClick={() => setBoxes([])} disabled={busy || !boxes.length}>Alle</button>
+        </div>
+        {err && <div style={{ marginTop: 8, color: "#e05f5f", fontSize: 13 }} data-testid="retouch-error">{err}</div>}
+      </div>
+    </div>
+  );
+}
+
 function CarsPanel() {
   const [cars, setCars] = useState([]);
   const [open, setOpen] = useState(null);
+  const [retouch, setRetouch] = useState(null);
   const load = () => axios.get(`${API}/admin/cars`).then((r) => setCars(r.data.cars));
   useEffect(() => { load(); }, []);
 
@@ -416,6 +487,13 @@ function CarsPanel() {
                   <div key={m.idx} style={{ position: "relative", borderRadius: 8, overflow: "hidden", border: m.blocked ? "2px solid #e05f5f" : "2px solid transparent" }}>
                     {m.url ? <img src={img(m.url)} alt="" style={{ width: "100%", height: 90, objectFit: "cover", filter: m.blocked ? "grayscale(1) brightness(0.5)" : "none" }} />
                       : <div style={{ height: 90, display: "grid", placeItems: "center", background: "#1a1a1a", color: "#e05f5f", fontSize: 11, textAlign: "center", padding: 4 }}>Gesperrt<br />(Werbebild)</div>}
+                    {!m.blocked && m.url && (
+                      <button data-testid={`img-retouch-${c.ad_id}-${m.idx}`} onClick={() => setRetouch({ adId: c.ad_id, item: m })}
+                        style={{ position: "absolute", top: 4, left: 4, fontSize: 10, padding: "3px 7px", borderRadius: 6, border: "none", cursor: "pointer",
+                          background: "rgba(198,160,74,0.92)", color: "#1a1400", display: "inline-flex", alignItems: "center", gap: 3, fontWeight: 600 }}>
+                        <Eraser size={11} /> Retusche
+                      </button>
+                    )}
                     <button data-testid={`img-block-${c.ad_id}-${m.idx}`} onClick={() => toggleImage(c.ad_id, m.idx, !m.blocked)}
                       style={{ position: "absolute", bottom: 4, left: 4, right: 4, fontSize: 10, padding: "3px 0", borderRadius: 6, border: "none", cursor: "pointer",
                         background: m.blocked ? "var(--gold)" : "rgba(0,0,0,0.7)", color: m.blocked ? "#1a1400" : "#fff" }}>
@@ -428,13 +506,21 @@ function CarsPanel() {
           </div>
         ))}
       </div>
+      {retouch && (
+        <RetouchModal adId={retouch.adId} item={retouch.item}
+          onClose={() => setRetouch(null)}
+          onDone={(updated) => {
+            setCars((cs) => cs.map((c) => (c.ad_id === updated.ad_id ? updated : c)));
+            setRetouch((r) => (r ? { ...r, item: (updated.media_public || []).find((m) => m.idx === r.item.idx) || r.item } : r));
+          }} />
+      )}
     </div>
   );
 }
 
 function SellersPanel({ status }) {
   const [sellers, setSellers] = useState([]);
-  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true });
+  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const load = () => axios.get(`${API}/admin/sellers`).then((r) => setSellers(r.data.sellers));
@@ -445,12 +531,13 @@ function SellersPanel({ status }) {
     setBusy(true); setMsg("Verkäufer wird geprüft…");
     try {
       await axios.post(`${API}/admin/sellers`, { ...form, markup_percent: parseFloat(form.markup_percent), round_to: parseInt(form.round_to) });
-      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true }); setMsg("Verkäufer hinzugefügt ✓"); load();
+      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false }); setMsg("Verkäufer hinzugefügt ✓"); load();
     } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
     setBusy(false);
   };
   const saveMarkup = async (id, markup, round_to) => { await axios.put(`${API}/admin/sellers/${id}`, { markup_percent: parseFloat(markup), round_to: parseInt(round_to) }); load(); };
   const savePlate = async (id, replace_plate) => { await axios.put(`${API}/admin/sellers/${id}`, { replace_plate }); load(); };
+  const saveBg = async (id, remove_bg_text) => { await axios.put(`${API}/admin/sellers/${id}`, { remove_bg_text }); load(); };
   const del = async (id) => { if (window.confirm("Verkäufer + zugehörige Fahrzeuge löschen?")) { await axios.delete(`${API}/admin/sellers/${id}`); load(); } };
   const runImport = async (id, limit) => { await axios.post(`${API}/admin/sellers/${id}/sync${limit ? `?limit=${limit}` : ""}`); setMsg(`${limit ? "Test-" : "Voll-"}Import gestartet…`); };
 
@@ -470,6 +557,10 @@ function SellersPanel({ status }) {
         <label style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--silver)", cursor: "pointer" }}>
           <input type="checkbox" data-testid="seller-replace-plate" checked={form.replace_plate} onChange={(e) => setForm({ ...form, replace_plate: e.target.checked })} />
           Werbkennzeichen automatisch durch MR-Autohaus-Schild ersetzen
+        </label>
+        <label style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--silver)", cursor: "pointer" }}>
+          <input type="checkbox" data-testid="seller-remove-bg" checked={form.remove_bg_text} onChange={(e) => setForm({ ...form, remove_bg_text: e.target.checked })} />
+          Große fremde Gebäudeschilder/Logos im Hintergrund automatisch entfernen (KI)
         </label>
         <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
           Tipp: Händler-Link (z. B. home.mobile.de/NAME), der Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder einfach die Verkäufer-Nummer funktionieren.
@@ -492,6 +583,10 @@ function SellersPanel({ status }) {
                 <label style={{ marginLeft: 14, display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--silver)", cursor: "pointer" }}>
                   <input type="checkbox" data-testid={`seller-plate-${s.id}`} checked={!!s.replace_plate} onChange={(e) => savePlate(s.id, e.target.checked)} />
                   MR-Kennzeichen
+                </label>
+                <label style={{ marginLeft: 10, display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--silver)", cursor: "pointer" }}>
+                  <input type="checkbox" data-testid={`seller-bg-${s.id}`} checked={!!s.remove_bg_text} onChange={(e) => saveBg(s.id, e.target.checked)} />
+                  Schilder entfernen
                 </label>
               </div>
             </div>

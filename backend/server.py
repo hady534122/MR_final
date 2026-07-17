@@ -42,7 +42,7 @@ _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "3"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "4"))
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",
@@ -53,6 +53,14 @@ DEFAULT_SELLER = {
 
 def _media(path):
     return f"/api/media/{path}" if path else None
+
+
+def _media_v(m):
+    """Medien-URL mit Cache-Buster (rev) — nach Retusche zeigt der Browser das neue Bild."""
+    u = _media(m.get("path"))
+    if u and m.get("rev"):
+        u = f"{u}?v={m['rev']}"
+    return u
 
 
 async def get_settings():
@@ -116,7 +124,7 @@ def enrich(car, smap, default_settings):
     car["display_price_raw"] = fmt_price(disp)
     media = car.get("media") or []
     car["image"] = _media(car.get("processed_image_url"))
-    car["gallery"] = [_media(m["path"]) for m in media if not m.get("blocked") and m.get("path")]
+    car["gallery"] = [_media_v(m) for m in media if not m.get("blocked") and m.get("path")]
     if not car["gallery"] and car.get("images"):
         car["gallery"] = [_media(p) for p in car["images"]]
     return car
@@ -317,7 +325,8 @@ async def run_reprocess(trigger="reprocess"):
                 src_images = [m.get("source") for m in (car.get("media") or []) if m.get("source")]
             imgproc.delete_car_images(ad_id)
             rp = (smap.get(car.get("seller_id")) or {}).get("replace_plate", False)
-            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp)
+            rbt = (smap.get(car.get("seller_id")) or {}).get("remove_bg_text", False)
+            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt)
                      for idx, url in enumerate(src_images)]
             results = await asyncio.gather(*tasks) if tasks else []
             media = []
@@ -391,6 +400,7 @@ class SellerIn(BaseModel):
     markup_percent: float = 0.0
     round_to: int = 100
     replace_plate: bool = True
+    remove_bg_text: bool = False
 
 
 class SellerUpdate(BaseModel):
@@ -399,6 +409,7 @@ class SellerUpdate(BaseModel):
     round_to: int | None = None
     active: bool | None = None
     replace_plate: bool | None = None
+    remove_bg_text: bool | None = None
 
 
 @api_router.get("/admin/sellers")
@@ -420,6 +431,7 @@ async def add_seller(payload: SellerIn):
         "sid": sid, "search_url": sid_resolver.build_search_url(sid),
         "markup_percent": payload.markup_percent, "round_to": payload.round_to,
         "replace_plate": payload.replace_plate,
+        "remove_bg_text": payload.remove_bg_text,
         "active": True, "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.sellers.insert_one(dict(seller))
@@ -472,7 +484,7 @@ async def admin_cars(seller_id: str | None = None):
     out = []
     for c in cars:
         e = enrich(c, smap, settings)
-        e["media_public"] = [{"idx": i, "url": _media(m.get("path")), "blocked": m.get("blocked", False),
+        e["media_public"] = [{"idx": i, "url": _media_v(m), "blocked": m.get("blocked", False),
                               "auto": m.get("auto", False), "reason": m.get("reason"),
                               "source": m.get("source")} for i, m in enumerate(c.get("media") or [])]
         out.append(e)
@@ -517,7 +529,9 @@ async def toggle_image(ad_id: str, idx: int, payload: ImageBlock):
         m["auto"] = False
         if not m.get("path") and m.get("source"):
             loop = asyncio.get_event_loop()
-            res = await loop.run_in_executor(_img_executor, imgproc.process_from_url, m["source"], ad_id, idx, False)
+            seller = (await sellers_map()).get(car.get("seller_id")) or {}
+            res = await loop.run_in_executor(_img_executor, imgproc.process_from_url, m["source"], ad_id, idx,
+                                             False, seller.get("replace_plate", False), seller.get("remove_bg_text", False))
             if res and not res.get("blocked"):
                 m["path"] = res["path"]
                 m["plates"] = res.get("plates_blurred", 0)
@@ -526,8 +540,40 @@ async def toggle_image(ad_id: str, idx: int, payload: ImageBlock):
         "media": media, "images": images, "processed_image_url": images[0] if images else None}})
     car = await db.cars.find_one({"ad_id": ad_id}, {"_id": 0})
     e = enrich(car, await sellers_map(), await get_settings())
-    e["media_public"] = [{"idx": i, "url": _media(x.get("path")), "blocked": x.get("blocked", False),
+    e["media_public"] = [{"idx": i, "url": _media_v(x), "blocked": x.get("blocked", False),
                           "auto": x.get("auto", False), "reason": x.get("reason")} for i, x in enumerate(media)]
+    return e
+
+
+class RetouchIn(BaseModel):
+    boxes: list[list[float]]
+
+
+@api_router.post("/admin/cars/{ad_id}/images/{idx}/retouch")
+async def retouch_car_image(ad_id: str, idx: int, payload: RetouchIn):
+    car = await db.cars.find_one({"ad_id": ad_id})
+    if not car:
+        raise HTTPException(404, "Fahrzeug nicht gefunden")
+    media = car.get("media") or []
+    if idx < 0 or idx >= len(media):
+        raise HTTPException(404, "Bild nicht gefunden")
+    m = media[idx]
+    if m.get("blocked") or not m.get("path"):
+        raise HTTPException(400, "Bild ist gesperrt oder nicht bearbeitbar")
+    boxes = [b for b in (payload.boxes or []) if len(b) == 4]
+    if not boxes:
+        raise HTTPException(400, "Keine Bereiche zum Entfernen angegeben")
+    loop = asyncio.get_event_loop()
+    res = await loop.run_in_executor(_img_executor, imgproc.retouch_image, ad_id, idx, boxes)
+    if not res:
+        raise HTTPException(500, "Retusche fehlgeschlagen")
+    m["rev"] = int(m.get("rev", 0)) + 1
+    await db.cars.update_one({"ad_id": ad_id}, {"$set": {"media": media}})
+    car = await db.cars.find_one({"ad_id": ad_id}, {"_id": 0})
+    e = enrich(car, await sellers_map(), await get_settings())
+    e["media_public"] = [{"idx": i, "url": _media_v(x), "blocked": x.get("blocked", False),
+                          "auto": x.get("auto", False), "reason": x.get("reason"),
+                          "source": x.get("source")} for i, x in enumerate(car.get("media") or [])]
     return e
 
 
@@ -706,8 +752,9 @@ async def startup():
     scheduler.start()
     apply_schedule(sched.get("hours", DEFAULT_SCHEDULE["hours"]), sched.get("minute", 0))
     logger.info("Scheduler gestartet")
-    # EAST-Modell im Hintergrund vorwärmen (lädt es herunter, falls es fehlt — z. B. in Produktion)
+    # EAST- + LaMa-Modell im Hintergrund vorwärmen (lädt sie herunter, falls sie fehlen — z. B. in Produktion)
     threading.Thread(target=ai_clean.ensure_east_model, daemon=True).start()
+    threading.Thread(target=ai_clean.ensure_lama_model, daemon=True).start()
 
 
 @app.on_event("shutdown")
