@@ -172,3 +172,38 @@ mehrtausendfach verkauft → muss top & professionell sein.
   gezielt nachziehbar (Apify-Filter/vc-Parameter).
 - Testing-Agent für diese große Iteration NICHT gelaufen (Voll-Import kostet Apify-Credits &
   ~20 Min). Kernflows manuell verifiziert (Test-Import 20 Bilder, alle Admin-Endpunkte, Scanner-Logik).
+
+## Update 11 (Open-Source-KI: Gebäudeschilder entfernen + manuelles Retusche-Tool) — Juni 2026
+- **Ziel:** Autos vor Gebäuden mit großen Fremd-Leuchtschriften (z. B. „AUTOZENTRUM BESTWIG",
+  Seyrek Autohaus) — Schilder/Logos komplett & professionell entfernen. Nutzerwahl: **Option D**
+  (automatische KI-Erkennung + manuelles Retusche-Tool). 100 % Open-Source/on-device, KEIN PyTorch.
+- **Neue KI-Bausteine (ai_clean.py):**
+  - **LaMa (lama_fp32.onnx, 199 MB) via onnxruntime** — hochwertiges Inpainting (rekonstruiert Fassade/
+    Himmel nahtlos, keine schwarzen Balken/Schlieren). WICHTIGER FIX: Modell gibt **0–255** aus (nicht
+    0–1); regionsweise (Crop→512→zurück) je zusammenhängender Maskenregion → volle Auflösung bleibt.
+    Auto-Download bei fehlendem Modell (`LAMA_MODEL_URL`, HF Carve/LaMa-ONNX, exakt 208.044.816 Bytes),
+    Startup-Warmup im Daemon-Thread (wie EAST). Eine geteilte, thread-sichere Session (Speicher niedrig).
+  - **PP-OCRv4-Texterkennung (DBNet) — vendored** (`ppocr_det.py` + `assets/ppocr_det.onnx`, 4.6 MB, in
+    Git). Deutlich bessere Schild-/Logo-Erkennung als EAST. Läuft rein über onnxruntime + opencv-headless
+    + pyclipper + shapely. Das `rapidocr-onnxruntime`-Paket + volles `opencv-python` wurden bewusst wieder
+    ENTFERNT (rapidocr zog volles opencv mit libGL-Abhängigkeit → Produktions-Risiko).
+- **Auto-Hintergrund-Schild-Entfernung (`remove_bg_text`, pro Verkäufer):** PP-OCR erkennt Text →
+  nur GROSSE Cluster (Breite ≥ 13 % ODER Höhe ≥ 8 %) im OBEREN Bildbereich (cy < 0.5) auf GLATTEM
+  Hintergrund (Ring-Kantendichte < 0.13) werden via LaMa entfernt. KONSERVATIV: schützt Innenraum-
+  Cockpits/Karosserie zu 100 % (kleiner/unruhiger Text bleibt unangetastet). Läuft ZUERST auf dem
+  Originalbild (vor der ai_clean-Top-Band-Retusche) — beste OCR-Qualität. Seyrek Autohaus = an.
+  Karimpour = aus (Studio-Bilder, Gold-Gate weiterhin aktiv, unverändert).
+- **Manuelles Retusche-Tool (alle Verkäufer):** Admin → Fahrzeuge → „Bilder" → Button „Retusche" pro
+  Bild → Modal: Rechtecke über störende Schilder/Logos ziehen → „Entfernen" → LaMa entfernt sie sauber.
+  Endpunkt `POST /api/admin/cars/{ad_id}/images/{idx}/retouch` {boxes:[[x,y,w,h] normalisiert]}.
+  Cache-Buster `?v=<rev>` (`_media_v`) zeigt sofort das neue Bild.
+- **Sonstiges:** `PIPELINE_VERSION=4` (erzwingt Neuverarbeitung beim nächsten Import/Reprocess).
+  requirements.txt ergänzt: onnxruntime, pyclipper, shapely (onnxruntime fehlte zuvor → Prod-Risiko behoben).
+- **Getestet:** iteration_9.json — Backend 7/7 (Retusche-Endpunkt + Validierung 400/404, remove_bg_text
+  persistiert), Frontend 100 % (Modal, Box-Zeichnen, Anwenden, Undo/Clear, Verkäufer-Toggles). Qualität
+  manuell verifiziert: Bestwig-Schild komplett entfernt, 4 Innenraum-Bilder unangetastet.
+- **HINWEIS für Nutzer:** Bestehende Seyrek-Bilder tragen noch die ALTE Bearbeitung → einmal
+  „Bilder neu bearbeiten (KI)" im Dashboard klicken (Seyrek-Außenbilder ~10–30 s/Bild wg. LaMa).
+- **Grenze/Backlog:** Kleine/entfernte Schilder (z. B. „AVIA"-Totem, „WERKSTATT") werden vom Auto-Pfad
+  bewusst NICHT erfasst (Sicherheit vor Vollständigkeit) → per Retusche-Tool entfernbar. Erster
+  LaMa-Aufruf lädt das Modell (~20–40 s), danach ~5–15 s/Bild.
