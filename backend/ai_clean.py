@@ -197,7 +197,7 @@ _lama_lock = threading.Lock()
 # NIE angetastet werden. 4.4 MB ONNX, on-device.
 U2NET_PATH = Path(os.environ.get("U2NET_MODEL_PATH", str(ROOT / "assets" / "u2netp.onnx")))
 INTERIOR_DARK_THR = float(os.environ.get("INTERIOR_DARK_THR", "0.16"))
-BG_FLAT_THR = float(os.environ.get("BG_FLAT_THR", "0.17"))
+BG_FLAT_THR = float(os.environ.get("BG_FLAT_THR", "0.20"))
 _u2_sess = None
 _u2_lock = threading.Lock()
 _U2_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -257,9 +257,9 @@ def _lama_fill_region(bgr, region_mask):
     if len(xs) == 0:
         return
     x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
-    pad = int(0.22 * max(x1 - x0, y1 - y0)) + 10
+    pad = int(0.45 * max(x1 - x0, y1 - y0)) + 16
     x0 = max(0, x0 - pad); y0 = max(0, y0 - pad); x1 = min(W, x1 + pad); y1 = min(H, y1 + pad)
-    side = max(x1 - x0, y1 - y0, 32)
+    side = max(x1 - x0, y1 - y0, 48)
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
     sx0 = max(0, min(cx - side // 2, W - side)); sy0 = max(0, min(cy - side // 2, H - side))
     sx0 = max(0, sx0); sy0 = max(0, sy0); sx1 = min(W, sx0 + side); sy1 = min(H, sy0 + side)
@@ -272,7 +272,9 @@ def _lama_fill_region(bgr, region_mask):
     out = sess.run(None, {"image": rgb.transpose(2, 0, 1)[None], "mask": m[None, None]})[0][0]
     out = np.clip(out.transpose(1, 2, 0), 0, 255).astype(np.uint8)  # Modell gibt 0-255 aus
     of = cv2.resize(cv2.cvtColor(out, cv2.COLOR_RGB2BGR), (cw, ch))
-    bgr[sy0:sy1, sx0:sx1] = np.where((cm > 127)[..., None], of, crop)
+    # Weicher Übergang (Feather) statt harter Kante -> keine sichtbare Retusche-Kante.
+    a = cv2.GaussianBlur((cm > 127).astype(np.float32), (0, 0), 8)[..., None]
+    bgr[sy0:sy1, sx0:sx1] = (a * of + (1 - a) * crop).astype(np.uint8)
 
 
 def lama_inpaint(bgr, mask, dilate=5):
@@ -382,8 +384,15 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
         kept += 1
     if kept == 0:
         return bgr, 0
-    m = cv2.dilate(m, np.ones((9, 9), np.uint8), 2)
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8))
+    # Farbausdehnung: farbige Panel-/Glow-Pixel NAHE den Schildern mitnehmen (z. B. das rote
+    # Schild-Panel um die Buchstaben) -> keine roten Restspuren. Begrenzt auf die Nähe der
+    # erkannten Schilder, damit keine fremden roten Objekte (Autos etc.) erfasst werden.
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    near = cv2.dilate(m, np.ones((41, 41), np.uint8), 2)
+    colored = ((hsv[:, :, 1] > 70) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
+    m = cv2.bitwise_or(m, cv2.bitwise_and(near, colored))
+    m = cv2.dilate(m, np.ones((15, 15), np.uint8), 2)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((41, 41), np.uint8))
     m[cm > 0] = 0  # niemals in die Auto-Maske hineininpainten
     if m.sum() == 0:
         return bgr, 0
@@ -391,27 +400,34 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
     return bgr, kept
 
 
-def remove_plate_text(bgr, y0=0.60, y1=0.985, x0=0.12, x1=0.88):
-    """Entfernt fremde (Werbe-)Kennzeichen-Beschriftung im vorderen/hinteren
-    Kennzeichenbereich sauber via LaMa (KEIN Ersatzschild, keine fremden Logos)."""
+def remove_plate_text(bgr, y0=0.58, y1=0.99, x0=0.10, x1=0.90):
+    """Entfernt das fremde Werbe-Kennzeichen als GANZEN Block sauber via LaMa
+    (kein Ersatzschild, keine roten Logo-/Text-Reste). Es wird die Umschließung ALLER
+    Textteile im Kennzeichenbereich genommen und großzügig gefüllt."""
     H, W = bgr.shape[:2]
     polys = detect_text_ocr(bgr)
-    m = np.zeros((H, W), np.uint8)
-    found = 0
+    xs, ys = [], []
     for box in polys:
         pts = np.array(box).astype(np.int32)
         cx = (pts[:, 0].min() + pts[:, 0].max()) / 2 / W
         cy = (pts[:, 1].min() + pts[:, 1].max()) / 2 / H
         bw = (pts[:, 0].max() - pts[:, 0].min()) / W
         if y0 <= cy <= y1 and x0 <= cx <= x1 and bw < 0.55:
-            cv2.fillPoly(m, [pts], 255)
-            found += 1
-    if found == 0:
+            xs += [int(pts[:, 0].min()), int(pts[:, 0].max())]
+            ys += [int(pts[:, 1].min()), int(pts[:, 1].max())]
+    if not xs:
         return bgr, 0
-    m = cv2.dilate(m, np.ones((9, 9), np.uint8), 2)
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((27, 27), np.uint8))
+    bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
+    pw = bx1 - bx0
+    ph = by1 - by0
+    px = int(pw * 0.45) + 8
+    py = int(ph * 0.55) + 8
+    bx0 = max(0, bx0 - px); by0 = max(0, by0 - py)
+    bx1 = min(W, bx1 + px); by1 = min(H, by1 + py)
+    m = np.zeros((H, W), np.uint8)
+    m[by0:by1, bx0:bx1] = 255
     lama_inpaint(bgr, m, dilate=0)
-    return bgr, found
+    return bgr, 1
 
 
 def retouch(bgr, boxes):
