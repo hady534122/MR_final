@@ -83,3 +83,4 @@ android-sdk/.pw-browsers/chromium_headless_shell-1228/chrome-linux/headless_shel
 .pw-browsers/chromium-1228/chrome-linux/chrome
 backend/assets/east.pb
 .pw-browsers/chromium_headless_shell-1228/chrome-linux/headless_shell
+backend/assets/lama_fp32.onnx
