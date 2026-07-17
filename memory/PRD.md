@@ -156,6 +156,16 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - Verifiziert: Download standalone (96662756 Bytes, readNet OK); Reprocess 17/17 (iteration_8.json, 100%).
   Endgültige Bestätigung nach Redeploy (erster Import lädt das Modell einmalig ~20–30 s nach).
 
+## Update 10 (Apify-Guthaben 402 + neuer Token) — Juli 2026
+- **Symptom:** Import ging nicht mehr (Preview & Live), Katalog leer, „Link kaputt".
+- **Ursache:** Apify-Konto ohne Guthaben → `402 Payment Required` (der ppr-Actor rechnet pro Ergebnis ab).
+  Preview-Pod war zudem über die Zeit neu erstellt → ephemere Daten/Medien weg → 0 Autos.
+  App/Frontend waren NIE defekt — nur leer.
+- **Fix:** Neuer Apify-Token in `backend/.env` (`APIFY_TOKEN`) eingetragen. Zusätzlich klare Fehlermeldung
+  bei 402/401/403 in `apify_scraper.scrape()` (statt Roh-Traceback).
+- **Verifiziert:** Voll-Import Preview = 17 Fahrzeuge, alle Bilder HTTP 200.
+- **Live:** Der neue Token liegt in `.env` → wird beim nächsten **Redeploy** live. Danach Voll-Import starten.
+
 ## Offene Punkte (P2, noch nicht angegangen)
 - Verkäufer-Fahrzeuganzahl: Apify liefert aktuell 18 für sid 35340088 (Nutzer nennt 19).
   Vermutlich 1 Inserat anderer Fahrzeugklasse/reserviert. Bei konkreter fehlender Anzeige

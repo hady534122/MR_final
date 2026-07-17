@@ -95,6 +95,14 @@ def scrape(search_url: str, limit: int | None = None) -> tuple[list[dict], dict]
     url = f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?token={token}"
     with httpx.Client(timeout=900) as client:
         r = client.post(url, json=payload)
+        if r.status_code == 402:
+            raise RuntimeError(
+                "Apify-Guthaben aufgebraucht (402 Payment Required). Der mobile.de-Actor rechnet "
+                "pro Ergebnis ab — bitte auf apify.com Guthaben aufladen bzw. das Abo prüfen. "
+                "Danach funktioniert der Import wieder."
+            )
+        if r.status_code in (401, 403):
+            raise RuntimeError("Apify-Token ungültig oder ohne Zugriff (401/403). Bitte APIFY_TOKEN prüfen.")
         r.raise_for_status()
         data = r.json()
 
