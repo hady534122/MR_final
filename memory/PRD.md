@@ -207,3 +207,25 @@ mehrtausendfach verkauft → muss top & professionell sein.
 - **Grenze/Backlog:** Kleine/entfernte Schilder (z. B. „AVIA"-Totem, „WERKSTATT") werden vom Auto-Pfad
   bewusst NICHT erfasst (Sicherheit vor Vollständigkeit) → per Retusche-Tool entfernbar. Erster
   LaMa-Aufruf lädt das Modell (~20–40 s), danach ~5–15 s/Bild.
+
+## Update 12 (Innen/Außen-Erkennung + u²-Net-Auto-Freistellung + Kennzeichen sauber entfernen) — Juni 2026
+- **Nutzer-Feedback:** (1) Kennzeichen NICHT ersetzen, sondern **sauber entfernen** (keine fremden Logos).
+  (2) Gebäudeschilder waren noch sichtbar / Auto wurde beschädigt (schwarzer Schmierer auf Haube durch
+  Schild-Spiegelung). (3) **Innenraum-Fotos: NICHTS bearbeiten — nur MR-Logo drauf.**
+- **Neue Logik (ai_clean.py + image_processor.py):**
+  - **u²-Net-Freistellung** (`assets/u2netp.onnx`, 4.4 MB, in Git, on-device): erkennt das Auto als
+    Vordergrund. Es wird NUR Text entfernt, der (a) NICHT auf dem Auto liegt UND (b) auf glattem
+    Hintergrund sitzt → Karosserie, Haubenspiegelungen, Cockpit & eigenes Kennzeichen bleiben unberührt.
+    `remove_bg_text` komplett neu (car_mask + Overlap + Flatness statt Größen-/Top-Band-Heuristik).
+  - **Innen/Außen-Klassifizierung** `is_interior(bgr)`: dark_frac (Anteil sehr dunkler Pixel V<45) ≥ 0.16
+    → Innenraum. Getrennt sauber: Außen ≤0.13, Innen ≥0.17. Innenraum → NICHTS außer Logo.
+  - **Kennzeichen:** `remove_plate_text(bgr)` entfernt fremde Beschriftung im Kennzeichenbereich
+    (unteres Mittelfeld) via LaMa — KEIN Ersatz-Kennzeichen mehr (statt `_overlay_mr_plate`).
+    Nur für `remove_bg_text`-Verkäufer; Karimpour-Studio-Pipeline unverändert.
+  - `PIPELINE_VERSION=5`. Seyrek (3 Autos, 51 Bilder) neu bearbeitet & verifiziert.
+- **Ergebnis (verifiziert an echten Seyrek-Bildern):** Innenräume 100 % unangetastet + Logo; große
+  Gebäudeschilder von Wänden entfernt (Auto unberührt); Werbe-Kennzeichen fast sauber weg.
+- **Bekannte Grenzen (per Retusche-Tool lösbar):** (a) Spiegelungen von Schildern auf glänzender
+  Haube/Scheibe bleiben (liegen AUF dem Auto — Entfernen würde den Lack beschädigen). (b) weit entfernte
+  kleine Schilder (AVIA-Totem) bleiben teils. (c) minimale rote Restspuren am Kennzeichen möglich.
+- **Perf:** Außenbild ~20–34 s (u²-Net + PP-OCR + mehrere LaMa-Regionen), Innenbild ~1 s.

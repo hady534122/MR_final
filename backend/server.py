@@ -42,7 +42,7 @@ _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "4"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "5"))
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",

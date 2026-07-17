@@ -192,6 +192,17 @@ ORT_THREADS = int(os.environ.get("ORT_THREADS", os.environ.get("CV2_THREADS", "1
 _lama_sess = None
 _lama_lock = threading.Lock()
 
+# u2netp (Freistellung/Salienz) — erkennt das AUTO als Vordergrund, damit Karosserie,
+# Reflexe (z. B. Schild-Spiegelung auf der Motorhaube) und das eigene Kennzeichen
+# NIE angetastet werden. 4.4 MB ONNX, on-device.
+U2NET_PATH = Path(os.environ.get("U2NET_MODEL_PATH", str(ROOT / "assets" / "u2netp.onnx")))
+INTERIOR_DARK_THR = float(os.environ.get("INTERIOR_DARK_THR", "0.16"))
+BG_FLAT_THR = float(os.environ.get("BG_FLAT_THR", "0.17"))
+_u2_sess = None
+_u2_lock = threading.Lock()
+_U2_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_U2_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
 
 def ensure_lama_model():
     """Lädt das LaMa-Modell herunter, falls es fehlt (z. B. in der Produktion)."""
@@ -300,38 +311,107 @@ def _ring_flat(gray, cm):
     return float((e > 0).sum()) / max(1, int((sub == 0).sum()))
 
 
-def remove_bg_text(bgr, top_frac=0.5, edge_thr=0.13, min_w_frac=0.13, min_h_frac=0.08):
-    """Entfernt GROSSE fremde Schilder/Logos im Hintergrund (Gebäudefassade/Himmel)
-    via RapidOCR + LaMa. Konservativ — NUR große Textcluster auf glattem Hintergrund im
-    oberen Bildbereich: schützt Innenraum-Cockpits & Karosserie zuverlässig
-    (kleiner/unruhiger Text bleibt unangetastet). Rest per manuellem Retusche-Tool."""
+def _get_u2net():
+    global _u2_sess
+    if _u2_sess is None:
+        with _u2_lock:
+            if _u2_sess is None:
+                import onnxruntime as ort
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = ORT_THREADS
+                so.inter_op_num_threads = 1
+                _u2_sess = ort.InferenceSession(str(U2NET_PATH), so, providers=["CPUExecutionProvider"])
+    return _u2_sess
+
+
+def car_mask(bgr, thr=90):
+    """Vordergrund-/Auto-Maske via u2netp (0/255). Großzügig dilatiert, damit die
+    Auto-Kanten inkl. Reflexe/Kennzeichen geschützt sind."""
+    try:
+        H, W = bgr.shape[:2]
+        im = cv2.cvtColor(cv2.resize(bgr, (320, 320)), cv2.COLOR_BGR2RGB).astype(np.float32)
+        im = im / max(float(im.max()), 1e-6)
+        im = (im - _U2_MEAN) / _U2_STD
+        x = im.transpose(2, 0, 1)[None].astype(np.float32)
+        sess = _get_u2net()
+        d = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
+        d = (d - d.min()) / (d.max() - d.min() + 1e-8)
+        m = (cv2.resize((d * 255).astype(np.uint8), (W, H)) > thr).astype(np.uint8) * 255
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((35, 35), np.uint8))
+        m = cv2.dilate(m, np.ones((15, 15), np.uint8), 1)
+        return m
+    except Exception:
+        logger.exception("u2net-Fehler")
+        return np.zeros(bgr.shape[:2], np.uint8)
+
+
+def is_interior(bgr):
+    """True, wenn das Bild ein Innenraum-Foto ist (viel dunkles Cockpit).
+    Innenräume werden NICHT bearbeitet — nur das Logo kommt drauf."""
+    V = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 2]
+    dark = float((V < 45).mean())
+    return dark >= INTERIOR_DARK_THR
+
+
+def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
+    """Entfernt ALLE fremden Schilder/Logos/Texte im HINTERGRUND (Gebäude, andere Autos,
+    Tankstelle) via PP-OCR + LaMa. Sicherheitsnetz: es wird NUR Text entfernt, der
+    (a) NICHT auf dem Auto liegt (u2net-Maske) UND (b) auf glattem Hintergrund sitzt.
+    So bleiben Karosserie, Haubenspiegelungen, Cockpit & eigenes Kennzeichen unberührt."""
+    if flat_thr is None:
+        flat_thr = BG_FLAT_THR
     H, W = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    cm = car_mask(bgr)
+    cm_bin = (cm > 0).astype(np.uint8)
     polys = detect_text_ocr(bgr)
     m = np.zeros((H, W), np.uint8)
+    kept = 0
     for box in polys:
         pts = np.array(box).astype(np.int32)
-        cy = (pts[:, 1].min() + pts[:, 1].max()) / 2 / H
-        if cy < top_frac:
-            cv2.fillPoly(m, [pts], 255)
-    if m.sum() == 0:
-        return bgr, 0
-    m = cv2.dilate(m, np.ones((7, 7), np.uint8), 2)
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8))
-    n, lbl = cv2.connectedComponents(m)
-    final = np.zeros((H, W), np.uint8)
-    kept = 0
-    for i in range(1, n):
-        cm = (lbl == i).astype(np.uint8) * 255
-        ys, xs = np.where(cm > 0)
-        bw = xs.max() - xs.min(); bh = ys.max() - ys.min()
-        if (bw >= min_w_frac * W or bh >= min_h_frac * H) and _ring_flat(gray, cm) < edge_thr:
-            final = cv2.bitwise_or(final, cm)
-            kept += 1
+        bm = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(bm, [pts], 1)
+        area = int(bm.sum())
+        if area == 0:
+            continue
+        if (bm & cm_bin).sum() / area >= car_overlap:
+            continue  # auf dem Auto -> nie anfassen
+        if _ring_flat(gray, bm * 255) >= flat_thr:
+            continue  # unruhige Umgebung (z. B. Cockpit) -> auslassen
+        cv2.fillPoly(m, [pts], 255)
+        kept += 1
     if kept == 0:
         return bgr, 0
-    lama_inpaint(bgr, final, dilate=0)
+    m = cv2.dilate(m, np.ones((9, 9), np.uint8), 2)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8))
+    m[cm > 0] = 0  # niemals in die Auto-Maske hineininpainten
+    if m.sum() == 0:
+        return bgr, 0
+    lama_inpaint(bgr, m, dilate=0)
     return bgr, kept
+
+
+def remove_plate_text(bgr, y0=0.60, y1=0.985, x0=0.12, x1=0.88):
+    """Entfernt fremde (Werbe-)Kennzeichen-Beschriftung im vorderen/hinteren
+    Kennzeichenbereich sauber via LaMa (KEIN Ersatzschild, keine fremden Logos)."""
+    H, W = bgr.shape[:2]
+    polys = detect_text_ocr(bgr)
+    m = np.zeros((H, W), np.uint8)
+    found = 0
+    for box in polys:
+        pts = np.array(box).astype(np.int32)
+        cx = (pts[:, 0].min() + pts[:, 0].max()) / 2 / W
+        cy = (pts[:, 1].min() + pts[:, 1].max()) / 2 / H
+        bw = (pts[:, 0].max() - pts[:, 0].min()) / W
+        if y0 <= cy <= y1 and x0 <= cx <= x1 and bw < 0.55:
+            cv2.fillPoly(m, [pts], 255)
+            found += 1
+    if found == 0:
+        return bgr, 0
+    m = cv2.dilate(m, np.ones((9, 9), np.uint8), 2)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((27, 27), np.uint8))
+    lama_inpaint(bgr, m, dilate=0)
+    return bgr, found
 
 
 def retouch(bgr, boxes):

@@ -293,6 +293,21 @@ def _overlay_mr_plate(bgr, box):
     return cv2.cvtColor(np.array(base.convert("RGB")), cv2.COLOR_RGB2BGR), True
 
 
+def _lama_remove_box(bgr, box, pad=0.15):
+    """Entfernt den (Werbe-)Kennzeichen-Bereich sauber via LaMa (kein Ersatzschild)."""
+    import ai_clean
+    H, W = bgr.shape[:2]
+    x, y, w, h = box
+    px = int(w * pad) + 4
+    py = int(h * pad) + 4
+    x0 = max(0, x - px); y0 = max(0, y - py)
+    x1 = min(W, x + w + px); y1 = min(H, y + h + py)
+    mask = np.zeros((H, W), np.uint8)
+    mask[y0:y1, x0:x1] = 255
+    ai_clean.lama_inpaint(bgr, mask, dilate=3)
+    return bgr
+
+
 def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                   replace_plate: bool = False, remove_bg_text: bool = False) -> dict | None:
     try:
@@ -318,46 +333,56 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
         return {"blocked": True, "reason": scan_res["reason"],
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
 
-    # Große fremde Gebäudeschilder/Logos im Hintergrund ZUERST auf dem Originalbild
-    # entfernen (PP-OCR + LaMa) — beste Erkennungsqualität, bevor die feine Top-Band-
-    # Retusche läuft. Nur für markierte Verkäufer (Autos vor Gebäuden mit Leuchtschriften).
     bg_removed = 0
-    if remove_bg_text:
-        try:
-            bgr, bg_removed = ai_clean.remove_bg_text(bgr)
-        except Exception:
-            bg_removed = 0
-
-    # Fremd-Branding-Zonen (fester Studio-Rahmen): oben-links Grafiklogo + Slogan/Text.
-    # Nur inpainten, wenn die Zone glatte Wand ist (schützt Innenraum/Karosserie).
-    brand_zones = [
-        (0, 0, int(w * 0.20), int(h * 0.26)),
-        (int(w * 0.20), int(h * 0.03), int(w * 0.46), int(h * 0.21)),
-    ]
-    extra = [z for z in brand_zones if _zone_is_flat(bgr, z) and _has_foreign_branding(bgr, z)]
-
-    # KI-Bereinigung: Fremd-Overlay-Text im oberen Rand + geprüfte Branding-Zonen
-    try:
-        cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra, full_boxes=full_boxes)
-    except Exception:
-        cleaned, n_text = bgr, 0
-
+    n_text = 0
     plate_count = 0
     plate_replaced = False
-    if replace_plate:
-        adbox = _detect_ad_plate(cleaned, ai_clean)
-        if adbox:
-            cleaned, plate_replaced = _overlay_mr_plate(cleaned, adbox)
-    if not plate_replaced:
-        for (px, py, pw, ph) in _detect_plates(cleaned):
-            area = pw * ph
-            cy = (py + ph / 2) / h
-            if area > w * h * 0.03 or pw > w * 0.30 or ph > h * 0.09:
-                continue
-            if not (0.55 <= cy <= 0.93):
-                continue
-            _pixelate_region(cleaned, (px, py, pw, ph))
-            plate_count += 1
+
+    if remove_bg_text:
+        # Seyrek-Typ (Autos vor Gebäuden): Innen- von Außenbildern unterscheiden.
+        if ai_clean.is_interior(bgr):
+            # Innenraum-Foto -> NICHTS bearbeiten, nur das Logo (weiter unten).
+            cleaned = bgr
+        else:
+            # Außenbild -> ALLE fremden Hintergrund-Schilder/Logos sauber entfernen
+            # (u2net schützt Auto/Reflexe/Karosserie zuverlässig) ...
+            try:
+                bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+            except Exception:
+                bg_removed = 0
+            # ... und die fremde Werbe-Kennzeichen-Beschriftung sauber wegretuschieren.
+            if replace_plate:
+                try:
+                    bgr, pc = ai_clean.remove_plate_text(bgr)
+                    plate_replaced = pc > 0
+                except Exception:
+                    pass
+            cleaned = bgr
+    else:
+        # Bestehende Studio-Pipeline (z. B. Karimpour) — unverändert.
+        brand_zones = [
+            (0, 0, int(w * 0.20), int(h * 0.26)),
+            (int(w * 0.20), int(h * 0.03), int(w * 0.46), int(h * 0.21)),
+        ]
+        extra = [z for z in brand_zones if _zone_is_flat(bgr, z) and _has_foreign_branding(bgr, z)]
+        try:
+            cleaned, n_text = ai_clean.ai_clean(bgr, extra_boxes=extra, full_boxes=full_boxes)
+        except Exception:
+            cleaned, n_text = bgr, 0
+        if replace_plate:
+            adbox = _detect_ad_plate(cleaned, ai_clean)
+            if adbox:
+                cleaned, plate_replaced = _overlay_mr_plate(cleaned, adbox)
+        if not plate_replaced:
+            for (px, py, pw, ph) in _detect_plates(cleaned):
+                area = pw * ph
+                cy = (py + ph / 2) / h
+                if area > w * h * 0.03 or pw > w * 0.30 or ph > h * 0.09:
+                    continue
+                if not (0.55 <= cy <= 0.93):
+                    continue
+                _pixelate_region(cleaned, (px, py, pw, ph))
+                plate_count += 1
 
     base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
     logo_size = max(90, int(w * 0.13))
