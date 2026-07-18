@@ -133,12 +133,18 @@ def scan_image(bgr, full_boxes=None):
             footer = True
     area = float(m.sum()) / (H * W)
     n = len(boxes)
-    block = area >= 0.09 or (area >= 0.06 and n >= 25) or (footer and area >= 0.05 and len(thirds) == 3)
+    # Orange mobile.de-„Partner von"-Werbebild: großflächig flaches Orange -> sperren.
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    orange = cv2.inRange(hsv, np.array([5, 120, 120]), np.array([25, 255, 255]))
+    orange_frac = float((orange > 0).mean())
+    is_ad = orange_frac >= 0.35
+    block = is_ad or area >= 0.09 or (area >= 0.06 and n >= 25) or (footer and area >= 0.05 and len(thirds) == 3)
     return {
         "block": block,
-        "reason": "Werbe-/Grafikbild erkannt" if block else None,
+        "reason": ("Werbebild (mobile.de) erkannt" if is_ad else "Werbe-/Grafikbild erkannt") if block else None,
         "text_area": round(area, 3),
         "text_boxes": n,
+        "orange_frac": round(orange_frac, 3),
     }
 
 
@@ -376,6 +382,9 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
         area = int(bm.sum())
         if area == 0:
             continue
+        cy = (int(pts[:, 1].min()) + int(pts[:, 1].max())) / 2 / H
+        if cy > 0.62:
+            continue  # Hintergrund-Schilder liegen oben -> unten (Boden/Kennzeichen) NICHT anfassen
         if (bm & cm_bin).sum() / area >= car_overlap:
             continue  # auf dem Auto -> nie anfassen
         if _ring_flat(gray, bm * 255) >= flat_thr:
@@ -385,45 +394,99 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
     if kept == 0:
         return bgr, 0
     # Farbausdehnung: farbige Panel-/Glow-Pixel NAHE den Schildern mitnehmen (z. B. das rote
-    # Schild-Panel um die Buchstaben) -> keine roten Restspuren. Begrenzt auf die Nähe der
-    # erkannten Schilder, damit keine fremden roten Objekte (Autos etc.) erfasst werden.
+    # Schild-Panel um die Buchstaben) -> keine roten Restspuren. KONSERVATIV begrenzt, damit
+    # weder Boden noch Karosserie mitgefressen werden.
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    near = cv2.dilate(m, np.ones((41, 41), np.uint8), 2)
-    colored = ((hsv[:, :, 1] > 70) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
+    near = cv2.dilate(m, np.ones((21, 21), np.uint8), 1)
+    colored = ((hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
     m = cv2.bitwise_or(m, cv2.bitwise_and(near, colored))
-    m = cv2.dilate(m, np.ones((15, 15), np.uint8), 2)
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((41, 41), np.uint8))
+    m = cv2.dilate(m, np.ones((9, 9), np.uint8), 1)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((21, 21), np.uint8))
     m[cm > 0] = 0  # niemals in die Auto-Maske hineininpainten
     if m.sum() == 0:
+        return bgr, 0
+    # Sicherheits-Cap: wenn die Maske zu groß wäre (> 16 % Bildfläche), lieber NICHTS entfernen
+    # (verhindert großflächiges Verschmieren des Hintergrunds/Bodens).
+    if float((m > 0).mean()) > 0.16:
         return bgr, 0
     lama_inpaint(bgr, m, dilate=0)
     return bgr, kept
 
 
-def remove_plate_text(bgr, y0=0.58, y1=0.99, x0=0.10, x1=0.90):
-    """Entfernt das fremde Werbe-Kennzeichen als GANZEN Block sauber via LaMa
-    (kein Ersatzschild, keine roten Logo-/Text-Reste). Es wird die Umschließung ALLER
-    Textteile im Kennzeichenbereich genommen und großzügig gefüllt."""
+def remove_plate_text(bgr, y0=0.55, y1=0.97, x0=0.12, x1=0.88):
+    """Entfernt NUR ein kompaktes, KENNZEICHEN-FÖRMIGES Fremd-Werbeschild im unteren
+    Mittelbereich sauber via LaMa (kein Ersatzschild). STRIKTE Größen-/Form-/Flächen-
+    grenzen verhindern, dass große Flächen (Boden/Pflaster/Karosserie) verschmiert werden.
+    Frühere Version nahm die Hülle ALLER Textteile -> riesiger Block -> Boden zerstört."""
     H, W = bgr.shape[:2]
     polys = detect_text_ocr(bgr)
-    xs, ys = [], []
+    cand = []
     for box in polys:
         pts = np.array(box).astype(np.int32)
-        cx = (pts[:, 0].min() + pts[:, 0].max()) / 2 / W
-        cy = (pts[:, 1].min() + pts[:, 1].max()) / 2 / H
-        bw = (pts[:, 0].max() - pts[:, 0].min()) / W
-        if y0 <= cy <= y1 and x0 <= cx <= x1 and bw < 0.55:
-            xs += [int(pts[:, 0].min()), int(pts[:, 0].max())]
-            ys += [int(pts[:, 1].min()), int(pts[:, 1].max())]
-    if not xs:
+        ax0, ax1 = int(pts[:, 0].min()), int(pts[:, 0].max())
+        ay0, ay1 = int(pts[:, 1].min()), int(pts[:, 1].max())
+        cx = (ax0 + ax1) / 2 / W
+        cy = (ay0 + ay1) / 2 / H
+        bw = (ax1 - ax0) / W
+        bh = (ay1 - ay0) / H
+        if not (y0 <= cy <= y1 and x0 <= cx <= x1):
+            continue
+        if bh > 0.065 or bw > 0.40:  # einzelne Textzeile, nicht riesig
+            continue
+        cand.append((ax0, ay0, ax1, ay1))
+    if not cand:
         return bgr, 0
-    bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
-    pw = bx1 - bx0
-    ph = by1 - by0
-    px = int(pw * 0.45) + 8
-    py = int(ph * 0.55) + 8
-    bx0 = max(0, bx0 - px); by0 = max(0, by0 - py)
-    bx1 = min(W, bx1 + px); by1 = min(H, by1 + py)
+    # horizontal benachbarte Textteile zu Clustern verbinden (Union-Find)
+    n = len(cand)
+    par = list(range(n))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+
+    for i in range(n):
+        ax0, ay0, ax1, ay1 = cand[i]
+        acy = (ay0 + ay1) / 2
+        for j in range(i + 1, n):
+            bx0, by0, bx1, by1 = cand[j]
+            bcy = (by0 + by1) / 2
+            gap = max(0, max(ax0, bx0) - min(ax1, bx1))
+            if gap < 0.06 * W and abs(acy - bcy) < 0.055 * H:
+                par[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(cand[i])
+    best = None
+    for g in groups.values():
+        gx0 = min(b[0] for b in g); gy0 = min(b[1] for b in g)
+        gx1 = max(b[2] for b in g); gy1 = max(b[3] for b in g)
+        gw, gh = gx1 - gx0, gy1 - gy0
+        ar = gw / max(1, gh)
+        # muss kennzeichen-förmig sein: breit, flach, begrenzte Fläche
+        if gw < 0.05 * W or gw > 0.34 * W:
+            continue
+        if gh < 0.008 * H or gh > 0.085 * H:
+            continue
+        if not (1.9 <= ar <= 9):
+            continue
+        if gw * gh > 0.05 * W * H:
+            continue
+        score = gw
+        if best is None or score > best[0]:
+            best = (score, (gx0, gy0, gx1, gy1))
+    if best is None:
+        return bgr, 0
+    gx0, gy0, gx1, gy1 = best[1]
+    pw, ph = gx1 - gx0, gy1 - gy0
+    px = int(pw * 0.10) + 6
+    py = int(ph * 0.30) + 6
+    bx0 = max(0, gx0 - px); by0 = max(0, gy0 - py)
+    bx1 = min(W, gx1 + px); by1 = min(H, gy1 + py)
+    # Sicherheits-Cap: niemals mehr als ~6 % der Bildfläche füllen
+    if (bx1 - bx0) * (by1 - by0) > 0.06 * W * H:
+        return bgr, 0
     m = np.zeros((H, W), np.uint8)
     m[by0:by1, bx0:bx1] = 255
     lama_inpaint(bgr, m, dilate=0)

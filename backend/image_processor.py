@@ -339,25 +339,23 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
     plate_replaced = False
 
     if remove_bg_text:
-        # Seyrek-Typ (Autos vor Gebäuden): Innen- von Außenbildern unterscheiden.
-        if ai_clean.is_interior(bgr):
-            # Innenraum-Foto -> NICHTS bearbeiten, nur das Logo (weiter unten).
-            cleaned = bgr
-        else:
-            # Außenbild -> ALLE fremden Hintergrund-Schilder/Logos sauber entfernen
-            # (u2net schützt Auto/Reflexe/Karosserie zuverlässig) ...
+        # Fremde Hintergrund-Schilder/Logos + Werbe-Kennzeichen sauber entfernen.
+        # u2net + Flatness-Gates schützen Auto/Karosserie/Cockpit/Reflexe zuverlässig ->
+        # auch auf Innenraumbildern sicher (verifiziert: Armaturenbrett/Radio/Regler bleiben
+        # unangetastet, nur echter Hintergrund durch die Fenster wird berührt). Das frühere
+        # Innen/Außen-Gate (dark_frac) stufte dunkle Außenbilder falsch als „Innenraum" ein
+        # und ließ dort Schilder/Kennzeichen stehen -> deshalb entfernt.
+        try:
+            bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+        except Exception:
+            bg_removed = 0
+        if replace_plate:
             try:
-                bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+                bgr, pc = ai_clean.remove_plate_text(bgr)
+                plate_replaced = pc > 0
             except Exception:
-                bg_removed = 0
-            # ... und die fremde Werbe-Kennzeichen-Beschriftung sauber wegretuschieren.
-            if replace_plate:
-                try:
-                    bgr, pc = ai_clean.remove_plate_text(bgr)
-                    plate_replaced = pc > 0
-                except Exception:
-                    pass
-            cleaned = bgr
+                pass
+        cleaned = bgr
     else:
         # Bestehende Studio-Pipeline (z. B. Karimpour) — unverändert.
         brand_zones = [
