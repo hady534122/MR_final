@@ -449,48 +449,52 @@ def remove_plate_text(bgr, y0=0.55, y1=0.97, x0=0.12, x1=0.88):
     for i in range(n):
         ax0, ay0, ax1, ay1 = cand[i]
         acy = (ay0 + ay1) / 2
+        ah = ay1 - ay0
         for j in range(i + 1, n):
             bx0, by0, bx1, by1 = cand[j]
             bcy = (by0 + by1) / 2
+            bhh = by1 - by0
             gap = max(0, max(ax0, bx0) - min(ax1, bx1))
-            if gap < 0.06 * W and abs(acy - bcy) < 0.055 * H:
+            hr = min(ah, bhh) / max(ah, bhh, 1)
+            # nur Boxen ÄHNLICHER Höhe verbinden -> ein hohes Logo verkettet sich nicht mit
+            # dünnen Textzeilen (sonst entsteht ein quadratischer Block, der verworfen würde).
+            if gap < 0.06 * W and abs(acy - bcy) < 0.05 * H and hr >= 0.45:
                 par[find(i)] = find(j)
     groups = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(cand[i])
-    best = None
-    for g in groups.values():
+    # ALLE kennzeichen-förmigen Cluster einsammeln (mehrteilige Werbe-Plaketten: Text + Logo).
+    m = np.zeros((H, W), np.uint8)
+    filled = 0
+    total_area = 0.0
+    for g in sorted(groups.values(), key=lambda gg: -(max(b[2] for b in gg) - min(b[0] for b in gg))):
         gx0 = min(b[0] for b in g); gy0 = min(b[1] for b in g)
         gx1 = max(b[2] for b in g); gy1 = max(b[3] for b in g)
         gw, gh = gx1 - gx0, gy1 - gy0
         ar = gw / max(1, gh)
-        # muss kennzeichen-förmig sein: breit, flach, begrenzte Fläche
-        if gw < 0.05 * W or gw > 0.34 * W:
+        if gw < 0.045 * W or gw > 0.34 * W:
             continue
         if gh < 0.008 * H or gh > 0.085 * H:
             continue
-        if not (1.9 <= ar <= 9):
+        if not (1.3 <= ar <= 9):
             continue
         if gw * gh > 0.05 * W * H:
             continue
-        score = gw
-        if best is None or score > best[0]:
-            best = (score, (gx0, gy0, gx1, gy1))
-    if best is None:
+        px = int(gw * 0.10) + 6
+        py = int(gh * 0.30) + 6
+        bx0 = max(0, gx0 - px); by0 = max(0, gy0 - py)
+        bx1 = min(W, gx1 + px); by1 = min(H, gy1 + py)
+        a = (bx1 - bx0) * (by1 - by0)
+        # Sicherheits-Cap: pro Fleck < 6 %, insgesamt < 12 % der Bildfläche
+        if a > 0.06 * W * H or total_area + a > 0.12 * W * H:
+            continue
+        m[by0:by1, bx0:bx1] = 255
+        total_area += a
+        filled += 1
+    if filled == 0:
         return bgr, 0
-    gx0, gy0, gx1, gy1 = best[1]
-    pw, ph = gx1 - gx0, gy1 - gy0
-    px = int(pw * 0.10) + 6
-    py = int(ph * 0.30) + 6
-    bx0 = max(0, gx0 - px); by0 = max(0, gy0 - py)
-    bx1 = min(W, gx1 + px); by1 = min(H, gy1 + py)
-    # Sicherheits-Cap: niemals mehr als ~6 % der Bildfläche füllen
-    if (bx1 - bx0) * (by1 - by0) > 0.06 * W * H:
-        return bgr, 0
-    m = np.zeros((H, W), np.uint8)
-    m[by0:by1, bx0:bx1] = 255
     lama_inpaint(bgr, m, dilate=0)
-    return bgr, 1
+    return bgr, filled
 
 
 def retouch(bgr, boxes):
