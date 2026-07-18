@@ -78,13 +78,49 @@ def _map_item(it) -> dict:
     }
 
 
-def scrape(search_url: str, limit: int | None = None) -> tuple[list[dict], dict]:
-    """Ruft Fahrzeuge einer Verkäufer-Such-URL über Apify ab.
-    limit=None => alle; limit=N => nur N (Test-Import)."""
-    token = os.environ.get("APIFY_TOKEN", "")
-    actor = os.environ.get("APIFY_ACTOR", "3x1t~mobile-de-scraper-ppr")
+def check_token(token: str) -> dict:
+    """Prüft ein Apify-Token: gültig? Plan/Nutzung? (für Admin-Anzeige)."""
+    token = (token or "").strip()
     if not token:
-        raise RuntimeError("APIFY_TOKEN fehlt in .env")
+        return {"ok": False, "error": "Token leer"}
+    try:
+        with httpx.Client(timeout=30) as c:
+            r = c.get(f"https://api.apify.com/v2/users/me?token={token}")
+            if r.status_code in (401, 403):
+                return {"ok": False, "error": "Token ungültig (401/403)"}
+            r.raise_for_status()
+            d = (r.json() or {}).get("data", {}) or {}
+            info = {"ok": True, "username": d.get("username"),
+                    "plan": (d.get("plan") or {}).get("id") if isinstance(d.get("plan"), dict) else d.get("plan")}
+            try:
+                lr = c.get(f"https://api.apify.com/v2/users/me/limits?token={token}")
+                if lr.status_code == 200:
+                    ld = (lr.json() or {}).get("data", {}) or {}
+                    cur = ld.get("current") or {}
+                    lim = ld.get("limits") or {}
+                    info["usage_usd"] = cur.get("monthlyUsageUsd")
+                    info["limit_usd"] = lim.get("maxMonthlyUsageUsd")
+            except Exception:
+                pass
+            return info
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def scrape(search_url: str, limit: int | None = None, tokens=None) -> tuple[list[dict], dict]:
+    """Ruft Fahrzeuge einer Verkäufer-Such-URL über Apify ab.
+    limit=None => alle; limit=N => nur N (Test-Import).
+    tokens: Liste [{label, token}] — wird der Reihenfolge nach probiert; das erste Konto mit
+    Guthaben/gültigem Zugriff wird genutzt. Ohne tokens => Fallback auf APIFY_TOKEN aus .env."""
+    actor = os.environ.get("APIFY_ACTOR", "3x1t~mobile-de-scraper-ppr")
+    token_list = list(tokens or [])
+    if not token_list:
+        env_tok = os.environ.get("APIFY_TOKEN", "")
+        if env_tok:
+            token_list = [{"label": "ENV", "token": env_tok}]
+    if not token_list:
+        raise RuntimeError("Kein Apify-Konto konfiguriert. Bitte im Admin unter Import ein Apify-Token hinzufuegen.")
+
     max_items = limit if limit else int(os.environ.get("APIFY_MAX_ITEMS", "500"))
     payload = {
         "searchPageURLs": [search_url],
@@ -92,19 +128,42 @@ def scrape(search_url: str, limit: int | None = None) -> tuple[list[dict], dict]
         "automaticPaging": limit is None,
         "maxItems": max_items,
     }
-    url = f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?token={token}"
-    with httpx.Client(timeout=900) as client:
-        r = client.post(url, json=payload)
+    errors = []
+    data = None
+    for tk in token_list:
+        token = (tk.get("token") or "").strip()
+        label = tk.get("label") or "?"
+        if not token:
+            continue
+        url = f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?token={token}"
+        try:
+            with httpx.Client(timeout=900) as client:
+                r = client.post(url, json=payload)
+        except Exception as e:
+            errors.append(f"{label}: Netzwerkfehler ({e})")
+            logger.warning("Apify-Konto '%s' Netzwerkfehler: %s", label, e)
+            continue
         if r.status_code == 402:
-            raise RuntimeError(
-                "Apify-Guthaben aufgebraucht (402 Payment Required). Der mobile.de-Actor rechnet "
-                "pro Ergebnis ab — bitte auf apify.com Guthaben aufladen bzw. das Abo prüfen. "
-                "Danach funktioniert der Import wieder."
-            )
+            errors.append(f"{label}: Guthaben aufgebraucht (402)")
+            logger.warning("Apify-Konto '%s' hat kein Guthaben (402) — nächstes Konto…", label)
+            continue
         if r.status_code in (401, 403):
-            raise RuntimeError("Apify-Token ungültig oder ohne Zugriff (401/403). Bitte APIFY_TOKEN prüfen.")
-        r.raise_for_status()
+            errors.append(f"{label}: Token ungültig ({r.status_code})")
+            logger.warning("Apify-Konto '%s' ungültig (%s) — nächstes Konto…", label, r.status_code)
+            continue
+        if r.status_code >= 400:
+            errors.append(f"{label}: HTTP {r.status_code}")
+            logger.warning("Apify-Konto '%s' HTTP %s — nächstes Konto…", label, r.status_code)
+            continue
         data = r.json()
+        logger.info("Apify-Konto '%s' genutzt — %s Rohergebnisse", label, len(data) if isinstance(data, list) else "?")
+        break
+
+    if data is None:
+        raise RuntimeError(
+            "Alle Apify-Konten fehlgeschlagen: " + "; ".join(errors) +
+            ". Bitte im Admin ein Konto mit Guthaben hinzufügen (der mobile.de-Actor rechnet pro Ergebnis ab)."
+        )
 
     cars, dealer = [], {}
     for it in data:

@@ -40,6 +40,7 @@ logger = logging.getLogger("mrautohaus")
 _img_executor = ThreadPoolExecutor(max_workers=int(os.environ.get("IMG_WORKERS", "2")))
 _quick_executor = ThreadPoolExecutor(max_workers=3)
 _sync_lock = asyncio.Lock()
+_cancel = asyncio.Event()  # manuelles Abbrechen von Import/Neubearbeitung
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
 PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "9"))
@@ -157,11 +158,16 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
     try:
         loop = asyncio.get_event_loop()
         search_url = sid_resolver.build_search_url(seller["sid"])
-        cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit)
+        keys = await db.apify_keys.find({}).sort("order", 1).to_list(50)
+        tokens = [{"label": k.get("label", "?"), "token": k["token"]} for k in keys if k.get("token")]
+        cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit, tokens)
         ev("info", f"{len(cars)} Fahrzeuge von Apify erhalten")
 
         current_ids = set()
         for i, car in enumerate(cars, 1):
+            if _cancel.is_set():
+                ev("info", "Manuell abgebrochen — Rest übersprungen.")
+                break
             ad_id = car["ad_id"]
             current_ids.add(ad_id)
             existing = await db.cars.find_one({"ad_id": ad_id})
@@ -183,7 +189,8 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
                                  "seller": seller["name"], "events": events, "started_at": started.isoformat()})
                 # Alle Bilder eines Fahrzeugs PARALLEL verarbeiten
                 rp = seller.get("replace_plate", False)
-                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp)
+                rbt = seller.get("remove_bg_text", False)
+                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt)
                          for idx, url in enumerate(src_images)]
                 results = await asyncio.gather(*tasks) if tasks else []
                 media = []
@@ -228,8 +235,8 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
             vehicles_report.append({"badge": badge, "title": car["title"], "price": car.get("price_raw"),
                                     "images": len(images), "blocked": car_blocked, "plates": car_plates})
 
-        # Entfernte Fahrzeuge nur bei Voll-Import löschen
-        if limit is None:
+        # Entfernte Fahrzeuge nur bei vollständigem Voll-Import löschen (nicht bei Abbruch!)
+        if limit is None and not _cancel.is_set():
             async for old in db.cars.find({"seller_id": seller["id"], "ad_id": {"$nin": list(current_ids)}}):
                 imgproc.delete_car_images(old["ad_id"])
                 await db.cars.delete_one({"ad_id": old["ad_id"]})
@@ -286,8 +293,11 @@ async def run_all_sellers(trigger="scheduled"):
     if _sync_lock.locked():
         return {"status": "already_running"}
     async with _sync_lock:
+        _cancel.clear()
         res = []
         async for s in db.sellers.find({"active": {"$ne": False}}):
+            if _cancel.is_set():
+                break
             res.append(await run_seller_sync(s, None, trigger))
         return {"status": "done", "sellers": len(res)}
 
@@ -296,6 +306,7 @@ async def run_single(seller_id, limit, trigger):
     if _sync_lock.locked():
         return {"status": "already_running"}
     async with _sync_lock:
+        _cancel.clear()
         s = await db.sellers.find_one({"id": seller_id})
         if not s:
             return {"status": "error", "error": "Verkäufer nicht gefunden"}
@@ -309,6 +320,7 @@ async def run_reprocess(trigger="reprocess", car_query=None):
     if _sync_lock.locked():
         return {"status": "already_running"}
     async with _sync_lock:
+        _cancel.clear()
         run_id = str(uuid.uuid4())[:8]
         started = datetime.now(timezone.utc)
         cars = await db.cars.find(car_query or {}).to_list(5000)
@@ -319,7 +331,11 @@ async def run_reprocess(trigger="reprocess", car_query=None):
                          "total": total, "run_id": run_id, "trigger": trigger, "events": [],
                          "started_at": started.isoformat()})
         done = 0
+        cancelled = False
         for car in cars:
+            if _cancel.is_set():
+                cancelled = True
+                break
             ad_id = car["ad_id"]
             src_images = (car.get("source_images") or [])[:MAX_IMAGES]
             if not src_images:
@@ -348,10 +364,10 @@ async def run_reprocess(trigger="reprocess", car_query=None):
             await _progress({"running": True, "phase": f"Neu bearbeitet {done}/{total}: {car.get('title','')[:34]}",
                              "current": done, "total": total, "run_id": run_id, "trigger": trigger,
                              "events": [], "started_at": started.isoformat()})
-        await _progress({"running": False, "phase": "Neu-Bearbeitung abgeschlossen", "current": total,
-                         "total": total, "run_id": run_id, "trigger": trigger, "events": [],
+        await _progress({"running": False, "phase": "Neu-Bearbeitung abgebrochen" if cancelled else "Neu-Bearbeitung abgeschlossen",
+                         "current": done, "total": total, "run_id": run_id, "trigger": trigger, "events": [],
                          "started_at": started.isoformat()})
-        return {"status": "done", "reprocessed": total}
+        return {"status": "cancelled" if cancelled else "done", "reprocessed": done}
 
 
 # ---------------- Public ----------------
@@ -748,6 +764,78 @@ async def delete_seller_cars(seller_id: str):
     return {"status": "deleted", "deleted": n}
 
 
+@api_router.post("/admin/stop")
+async def stop_run():
+    """Bricht einen laufenden Import / eine laufende KI-Neubearbeitung manuell ab."""
+    if not _sync_lock.locked():
+        return {"status": "idle"}
+    _cancel.set()
+    return {"status": "stopping"}
+
+
+# ---------------- Apify-Konten (mehrere Keys mit Reihenfolge) ----------------
+class ApifyKeyIn(BaseModel):
+    label: str = ""
+    token: str
+
+
+@api_router.get("/admin/apify-keys")
+async def list_apify_keys():
+    keys = await db.apify_keys.find({}).sort("order", 1).to_list(50)
+    out = []
+    for k in keys:
+        t = k.get("token", "")
+        out.append({"id": k["id"], "label": k.get("label", ""), "order": k.get("order", 0),
+                    "token_masked": (t[:11] + "…" + t[-4:]) if len(t) > 16 else "****"})
+    return {"keys": out, "env_fallback": bool(os.environ.get("APIFY_TOKEN"))}
+
+
+@api_router.post("/admin/apify-keys")
+async def add_apify_key(k: ApifyKeyIn):
+    tok = (k.token or "").strip()
+    if not tok:
+        raise HTTPException(status_code=400, detail="Token fehlt")
+    if await db.apify_keys.find_one({"token": tok}):
+        return {"status": "exists"}
+    n = await db.apify_keys.count_documents({})
+    doc = {"id": str(uuid.uuid4())[:8], "label": (k.label or "").strip() or f"Konto {n + 1}",
+           "token": tok, "order": n, "added_at": datetime.now(timezone.utc).isoformat()}
+    await db.apify_keys.insert_one(doc)
+    return {"status": "added", "id": doc["id"]}
+
+
+@api_router.delete("/admin/apify-keys/{key_id}")
+async def delete_apify_key(key_id: str):
+    await db.apify_keys.delete_one({"id": key_id})
+    # Reihenfolge neu vergeben
+    for i, k in enumerate(await db.apify_keys.find({}).sort("order", 1).to_list(50)):
+        await db.apify_keys.update_one({"id": k["id"]}, {"$set": {"order": i}})
+    return {"status": "deleted"}
+
+
+@api_router.post("/admin/apify-keys/{key_id}/move")
+async def move_apify_key(key_id: str, dir: str = "up"):
+    keys = await db.apify_keys.find({}).sort("order", 1).to_list(50)
+    idx = next((i for i, k in enumerate(keys) if k["id"] == key_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Konto nicht gefunden")
+    j = idx - 1 if dir == "up" else idx + 1
+    if 0 <= j < len(keys):
+        keys[idx], keys[j] = keys[j], keys[idx]
+        for i, k in enumerate(keys):
+            await db.apify_keys.update_one({"id": k["id"]}, {"$set": {"order": i}})
+    return {"status": "moved"}
+
+
+@api_router.post("/admin/apify-keys/{key_id}/test")
+async def test_apify_key(key_id: str):
+    k = await db.apify_keys.find_one({"id": key_id})
+    if not k:
+        raise HTTPException(status_code=404, detail="Konto nicht gefunden")
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(_quick_executor, scraper_mod.check_token, k["token"])
+
+
 @api_router.post("/admin/reset")
 async def reset_all():
     async for c in db.cars.find({}):
@@ -772,6 +860,12 @@ async def startup():
     await db.cars.create_index("seller_id")
     # Alten/abgebrochenen Import-Status zurücksetzen
     await db.meta.update_one({"_id": "sync_progress"}, {"$set": {"running": False, "phase": "Bereit"}}, upsert=True)
+    # Vorhandenes .env-Token einmalig als erstes verwaltbares Apify-Konto übernehmen
+    if await db.apify_keys.count_documents({}) == 0 and os.environ.get("APIFY_TOKEN"):
+        await db.apify_keys.insert_one({
+            "id": str(uuid.uuid4())[:8], "label": "Konto 1", "token": os.environ["APIFY_TOKEN"].strip(),
+            "order": 0, "added_at": datetime.now(timezone.utc).isoformat()})
+        logger.info("Apify-Token aus .env als Konto 1 übernommen")
     if await db.sellers.count_documents({}) == 0:
         await db.sellers.insert_one({
             "id": str(uuid.uuid4())[:8], "name": DEFAULT_SELLER["name"],

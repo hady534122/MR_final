@@ -317,8 +317,78 @@ function StatCard({ label, value, accent }) {
   );
 }
 
+function ApifyKeysCard() {
+  const [data, setData] = useState({ keys: [], env_fallback: false });
+  const [form, setForm] = useState({ label: "", token: "" });
+  const [msg, setMsg] = useState("");
+  const [tests, setTests] = useState({});
+  const [busy, setBusy] = useState(false);
+  const load = () => axios.get(`${API}/admin/apify-keys`).then((r) => setData(r.data));
+  useEffect(() => { load(); }, []);
+
+  const add = async () => {
+    if (!form.token.trim()) { setMsg("Bitte ein Apify-Token einfügen."); return; }
+    setBusy(true); setMsg("");
+    try {
+      const r = await axios.post(`${API}/admin/apify-keys`, form);
+      setMsg(r.data.status === "exists" ? "Dieses Token ist bereits hinterlegt." : "Konto hinzugefügt ✓");
+      setForm({ label: "", token: "" }); load();
+    } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
+    setBusy(false);
+  };
+  const del = async (id) => { if (window.confirm("Dieses Apify-Konto entfernen?")) { await axios.delete(`${API}/admin/apify-keys/${id}`); load(); } };
+  const move = async (id, dir) => { await axios.post(`${API}/admin/apify-keys/${id}/move?dir=${dir}`); load(); };
+  const test = async (id) => {
+    setTests((t) => ({ ...t, [id]: { loading: true } }));
+    try { const r = await axios.post(`${API}/admin/apify-keys/${id}/test`); setTests((t) => ({ ...t, [id]: r.data })); }
+    catch (e) { setTests((t) => ({ ...t, [id]: { ok: false, error: "Fehler" } })); }
+  };
+
+  return (
+    <div className="spec-chip" data-testid="apify-keys-card" style={{ padding: 24, marginBottom: 20 }}>
+      <div className="font-head" style={{ fontSize: 18, fontWeight: 600 }}>Apify-Konten</div>
+      <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4, marginBottom: 16 }}>
+        Mehrere Konten möglich. Der Import nutzt sie in dieser Reihenfolge und wechselt automatisch zum nächsten, wenn ein Konto kein Guthaben mehr hat.
+      </div>
+      <div style={{ display: "grid", gap: 10, marginBottom: 16 }}>
+        {data.keys.map((k, i) => {
+          const t = tests[k.id];
+          return (
+            <div key={k.id} data-testid={`apify-key-${k.id}`} className="spec-chip" style={{ padding: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)", minWidth: 22 }}>#{i + 1}</span>
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{k.label}</div>
+                <div style={{ color: "var(--muted)", fontSize: 12, fontFamily: "monospace" }}>{k.token_masked}</div>
+                {t && !t.loading && (
+                  <div style={{ fontSize: 12, marginTop: 3, color: t.ok ? "#5bd18a" : "#e05f5f" }}>
+                    {t.ok ? `gültig${t.username ? ` · ${t.username}` : ""}${t.plan ? ` · ${t.plan}` : ""}${t.usage_usd != null ? ` · Nutzung $${t.usage_usd}${t.limit_usd ? "/$" + t.limit_usd : ""}` : ""}` : `✗ ${t.error || "ungültig"}`}
+                  </div>
+                )}
+                {t?.loading && <div style={{ fontSize: 12, marginTop: 3, color: "var(--muted)" }}>prüfe…</div>}
+              </div>
+              <button className="btn-ghost" data-testid={`apify-test-${k.id}`} onClick={() => test(k.id)} style={{ padding: "6px 12px", fontSize: 12 }}>Prüfen</button>
+              <button className="btn-ghost" data-testid={`apify-up-${k.id}`} onClick={() => move(k.id, "up")} disabled={i === 0} style={{ padding: "6px 10px", fontSize: 12 }}>↑</button>
+              <button className="btn-ghost" data-testid={`apify-down-${k.id}`} onClick={() => move(k.id, "down")} disabled={i === data.keys.length - 1} style={{ padding: "6px 10px", fontSize: 12 }}>↓</button>
+              <button className="btn-ghost" data-testid={`apify-del-${k.id}`} onClick={() => del(k.id)} style={{ padding: "6px 12px", fontSize: 12, color: "#e05f5f", borderColor: "#e05f5f" }}>Entfernen</button>
+            </div>
+          );
+        })}
+        {data.keys.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13 }}>Noch kein Apify-Konto hinterlegt.</div>}
+      </div>
+      <div style={{ display: "flex", gap: 10, alignItems: "end", flexWrap: "wrap" }}>
+        <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Bezeichnung (optional)</label><input data-testid="apify-label" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="z. B. Haupt-Konto" style={{ width: 180 }} /></div>
+        <div style={{ flex: 1, minWidth: 220 }}><label style={{ fontSize: 11, color: "var(--muted)" }}>Apify API-Token</label><input data-testid="apify-token" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="apify_api_…" style={{ width: "100%" }} /></div>
+        <button className="btn-gold" data-testid="apify-add-btn" onClick={add} disabled={busy} style={{ padding: "10px 18px" }}>Konto hinzufügen</button>
+      </div>
+      {msg && <div data-testid="apify-msg" style={{ marginTop: 10, fontSize: 13, color: "var(--gold-bright)" }}>{msg}</div>}
+      <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)" }}>Token findest du auf apify.com → Settings → Integrations → API token.</div>
+    </div>
+  );
+}
+
 function ImportPanel({ status, onSync }) {
   const [prog, setProg] = useState(null);
+  const [stopping, setStopping] = useState(false);
   useEffect(() => {
     const load = () => axios.get(`${API}/admin/progress`).then((r) => setProg(r.data));
     load();
@@ -327,19 +397,30 @@ function ImportPanel({ status, onSync }) {
   }, []);
   const running = prog?.running || status?.running;
   const pct = prog?.total ? Math.round((prog.current / prog.total) * 100) : 0;
+  const stop = async () => { setStopping(true); await axios.post(`${API}/admin/stop`); };
+  useEffect(() => { if (!running) setStopping(false); }, [running]);
   return (
     <div className="fade-in">
+      <ApifyKeysCard />
       <div className="spec-chip" style={{ padding: 24, marginBottom: 20 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
           <div>
             <div className="font-head" style={{ fontSize: 20, fontWeight: 600 }}>Manueller Import</div>
             <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>Holt Fahrzeuge von mobile.de, bearbeitet Bilder & aktualisiert die Seite.</div>
           </div>
-          <button className="btn-gold" data-testid="admin-sync-btn" onClick={onSync} disabled={running}
-            style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-            <RefreshCw size={16} style={{ animation: running ? "spin 0.9s linear infinite" : "none" }} />
-            {running ? "Import läuft…" : "Jetzt importieren"}
-          </button>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button className="btn-gold" data-testid="admin-sync-btn" onClick={onSync} disabled={running}
+              style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+              <RefreshCw size={16} style={{ animation: running ? "spin 0.9s linear infinite" : "none" }} />
+              {running ? "Läuft…" : "Jetzt importieren"}
+            </button>
+            {running && (
+              <button className="btn-ghost" data-testid="admin-stop-btn" onClick={stop} disabled={stopping}
+                style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "#e05f5f", borderColor: "#e05f5f" }}>
+                <X size={16} /> {stopping ? "Wird gestoppt…" : "Stoppen"}
+              </button>
+            )}
+          </div>
         </div>
         {running && (
           <div style={{ marginTop: 18 }}>
@@ -833,8 +914,13 @@ function Admin() {
               await axios.post(`${API}/admin/reprocess`); setTimeout(load, 1500);
             }
           }} style={{ marginTop: 16, marginRight: 10 }}>Bilder neu bearbeiten (KI)</button>
+          {status?.running && (
+            <button className="btn-ghost" data-testid="dashboard-stop-btn" onClick={async () => { await axios.post(`${API}/admin/stop`); setTimeout(load, 1500); }}
+              style={{ marginTop: 16, marginRight: 10, color: "#e05f5f", borderColor: "#e05f5f" }}>■ Laufenden Vorgang stoppen</button>
+          )}
           <button className="btn-ghost" data-testid="reset-cars-btn" onClick={async () => {
-            if (window.confirm("Wirklich ALLE importierten Fahrzeuge löschen? (Verkäufer bleiben erhalten)")) {
+            const ans = window.prompt("ACHTUNG: Das löscht ALLE importierten Fahrzeuge (Verkäufer bleiben). Zum Bestätigen bitte LÖSCHEN eintippen:");
+            if (ans && ans.trim().toUpperCase() === "LÖSCHEN") {
               await axios.post(`${API}/admin/reset`); load();
             }
           }} style={{ marginTop: 16, color: "#e05f5f", borderColor: "#e05f5f" }}>Alle Fahrzeuge löschen</button>
