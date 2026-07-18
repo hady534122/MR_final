@@ -229,3 +229,14 @@ mehrtausendfach verkauft → muss top & professionell sein.
   Haube/Scheibe bleiben (liegen AUF dem Auto — Entfernen würde den Lack beschädigen). (b) weit entfernte
   kleine Schilder (AVIA-Totem) bleiben teils. (c) minimale rote Restspuren am Kennzeichen möglich.
 - **Perf:** Außenbild ~20–34 s (u²-Net + PP-OCR + mehrere LaMa-Regionen), Innenbild ~1 s.
+
+---
+## Update 2026-07-18 (Fork)
+- Siehe **CHANGELOG.md** für Details. PIPELINE_VERSION=9.
+- Behoben: KI zerstörte Fahrzeugfront/Boden (remove_plate_text riesiger Block) → jetzt sichere
+  Cluster-Erkennung; Front- (2-zeilig) + Heck-Kennzeichen werden sauber gewischt; is_interior-Gate
+  entfernt; orange mobile.de-Werbebilder geblockt; kein falsches MR-Banner mehr.
+- NEU Admin-Steuerung: KI-Neubearbeitung pro Auto & pro Verkäufer, „Nur Autos löschen" pro Verkäufer,
+  Verkäufer-Filter in Fahrzeug-Liste. Backend-Endpunkte live getestet, Frontend kompiliert.
+- Offen: 4 Seyrek-Autos ohne echte Fotos (nur Banner) → Reimport nötig. Scheduler macht Voll-Import
+  (alle 91 Seyrek). Produktion muss neu deployt werden, damit Fixes live sind.

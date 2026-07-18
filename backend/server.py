@@ -302,15 +302,16 @@ async def run_single(seller_id, limit, trigger):
         return await run_seller_sync(s, limit, trigger)
 
 
-async def run_reprocess(trigger="reprocess"):
-    """Bearbeitet die Bilder ALLER vorhandenen Fahrzeuge mit der aktuellen KI-Pipeline neu
-    (aus den gespeicherten Quell-URLs) — ohne erneuten Apify-Abruf."""
+async def run_reprocess(trigger="reprocess", car_query=None):
+    """Bearbeitet die Bilder vorhandener Fahrzeuge mit der aktuellen KI-Pipeline neu
+    (aus den gespeicherten Quell-URLs) — ohne erneuten Apify-Abruf.
+    car_query filtert die Fahrzeuge (z. B. {} = alle, {"seller_id": ...}, {"ad_id": ...})."""
     if _sync_lock.locked():
         return {"status": "already_running"}
     async with _sync_lock:
         run_id = str(uuid.uuid4())[:8]
         started = datetime.now(timezone.utc)
-        cars = await db.cars.find({}).to_list(5000)
+        cars = await db.cars.find(car_query or {}).to_list(5000)
         total = len(cars)
         smap = await sellers_map()
         loop = asyncio.get_event_loop()
@@ -713,6 +714,38 @@ async def reprocess_all(background_tasks: BackgroundTasks):
         return {"status": "already_running"}
     background_tasks.add_task(run_reprocess, "reprocess")
     return {"status": "started"}
+
+
+@api_router.post("/admin/sellers/{seller_id}/reprocess")
+async def reprocess_seller(seller_id: str, background_tasks: BackgroundTasks):
+    """KI-Neubearbeitung ALLER Fahrzeuge EINES Verkäufers (ohne Apify)."""
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    if not await db.cars.count_documents({"seller_id": seller_id}):
+        return {"status": "no_cars"}
+    background_tasks.add_task(run_reprocess, "reprocess", {"seller_id": seller_id})
+    return {"status": "started"}
+
+
+@api_router.post("/admin/cars/{ad_id}/reprocess")
+async def reprocess_car(ad_id: str, background_tasks: BackgroundTasks):
+    """KI-Neubearbeitung EINES einzelnen Fahrzeugs (ohne Apify)."""
+    if _sync_lock.locked():
+        return {"status": "already_running"}
+    if not await db.cars.count_documents({"ad_id": ad_id}):
+        raise HTTPException(status_code=404, detail="Fahrzeug nicht gefunden")
+    background_tasks.add_task(run_reprocess, "reprocess", {"ad_id": ad_id})
+    return {"status": "started"}
+
+
+@api_router.post("/admin/sellers/{seller_id}/cars/delete")
+async def delete_seller_cars(seller_id: str):
+    """Löscht ALLE Fahrzeuge eines Verkäufers (Verkäufer selbst bleibt bestehen)."""
+    n = await db.cars.count_documents({"seller_id": seller_id})
+    async for c in db.cars.find({"seller_id": seller_id}):
+        imgproc.delete_car_images(c["ad_id"])
+    await db.cars.delete_many({"seller_id": seller_id})
+    return {"status": "deleted", "deleted": n}
 
 
 @api_router.post("/admin/reset")

@@ -446,6 +446,8 @@ function CarsPanel() {
   const [cars, setCars] = useState([]);
   const [open, setOpen] = useState(null);
   const [retouch, setRetouch] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [sellerFilter, setSellerFilter] = useState("all");
   const load = () => axios.get(`${API}/admin/cars`).then((r) => setCars(r.data.cars));
   useEffect(() => { load(); }, []);
 
@@ -461,12 +463,29 @@ function CarsPanel() {
     await axios.patch(`${API}/admin/cars/${ad_id}/images/${idx}`, { blocked });
     load();
   };
+  const reprocessCar = async (ad_id, title) => {
+    const r = await axios.post(`${API}/admin/cars/${ad_id}/reprocess`);
+    if (r.data.status === "already_running") { setMsg("Eine Bearbeitung läuft bereits – bitte warten."); return; }
+    setMsg(`KI-Neubearbeitung gestartet für „${(title || "").slice(0, 30)}" … (Fortschritt im Dashboard)`);
+    setTimeout(load, 4000);
+  };
+
+  const sellerNames = [...new Set(cars.map((c) => c.seller_name).filter(Boolean))];
+  const shown = sellerFilter === "all" ? cars : cars.filter((c) => c.seller_name === sellerFilter);
 
   return (
     <div className="fade-in" data-testid="admin-cars-panel">
-      <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 14 }}>Preis überschreiben (leer = Aufschlag) · aus-/einblenden · „Bilder" öffnen zum Sperren/Freigeben einzelner Bilder.</div>
+      <div style={{ color: "var(--muted)", fontSize: 13, marginBottom: 14 }}>Preis überschreiben (leer = Aufschlag) · aus-/einblenden · „Bilder" öffnen zum Sperren/Freigeben · „KI neu" bearbeitet ein Auto erneut, falls die Bildbearbeitung Fehler hat.</div>
+      {msg && <div data-testid="cars-msg" style={{ marginBottom: 12, padding: "8px 12px", borderRadius: 8, background: "rgba(198,160,74,0.12)", border: "1px solid var(--gold)", fontSize: 13 }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, color: "var(--muted)" }}>Verkäufer:</span>
+        <select data-testid="cars-seller-filter" value={sellerFilter} onChange={(e) => setSellerFilter(e.target.value)} style={{ padding: "6px 10px", fontSize: 12 }}>
+          <option value="all">Alle ({cars.length})</option>
+          {sellerNames.map((n) => <option key={n} value={n}>{n} ({cars.filter((c) => c.seller_name === n).length})</option>)}
+        </select>
+      </div>
       <div style={{ display: "grid", gap: 12 }}>
-        {cars.map((c) => (
+        {shown.map((c) => (
           <div key={c.ad_id} className="spec-chip" style={{ padding: 12, opacity: c.hidden ? 0.6 : 1 }}>
             <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
               <img src={img(c.image)} alt="" style={{ width: 90, height: 66, objectFit: "cover", borderRadius: 8, background: "#000" }} />
@@ -476,6 +495,9 @@ function CarsPanel() {
               </div>
               <input data-testid={`price-input-${c.ad_id}`} type="number" placeholder="Eigener €" defaultValue={c.price_override || ""} style={{ width: 120 }}
                 onBlur={(e) => setPrice(c.ad_id, e.target.value)} />
+              <button className="btn-ghost" data-testid={`reprocess-car-${c.ad_id}`} onClick={() => reprocessCar(c.ad_id, c.title)} style={{ padding: "8px 14px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <RefreshCw size={13} /> KI neu
+              </button>
               <button className="btn-ghost" data-testid={`images-btn-${c.ad_id}`} onClick={() => setOpen(open === c.ad_id ? null : c.ad_id)} style={{ padding: "8px 14px", fontSize: 12 }}>Bilder ({c.media_public?.length || 0})</button>
               <button className={c.hidden ? "btn-gold" : "btn-ghost"} data-testid={`toggle-hidden-${c.ad_id}`} onClick={() => toggleHidden(c.ad_id, !c.hidden)} style={{ padding: "8px 14px", fontSize: 12 }}>
                 {c.hidden ? "Einblenden" : "Ausblenden"}
@@ -539,6 +561,18 @@ function SellersPanel({ status }) {
   const savePlate = async (id, replace_plate) => { await axios.put(`${API}/admin/sellers/${id}`, { replace_plate }); load(); };
   const saveBg = async (id, remove_bg_text) => { await axios.put(`${API}/admin/sellers/${id}`, { remove_bg_text }); load(); };
   const del = async (id) => { if (window.confirm("Verkäufer + zugehörige Fahrzeuge löschen?")) { await axios.delete(`${API}/admin/sellers/${id}`); load(); } };
+  const delCars = async (id, name) => {
+    if (window.confirm(`Wirklich ALLE Fahrzeuge von „${name}" löschen? (Verkäufer bleibt bestehen, Bilder werden entfernt)`)) {
+      const r = await axios.post(`${API}/admin/sellers/${id}/cars/delete`);
+      setMsg(`${r.data.deleted ?? 0} Fahrzeuge von „${name}" gelöscht.`); load();
+    }
+  };
+  const reprocessSeller = async (id, name) => {
+    const r = await axios.post(`${API}/admin/sellers/${id}/reprocess`);
+    if (r.data.status === "already_running") { setMsg("Eine Bearbeitung läuft bereits – bitte warten."); return; }
+    if (r.data.status === "no_cars") { setMsg(`„${name}" hat keine Fahrzeuge zum Bearbeiten.`); return; }
+    setMsg(`KI-Neubearbeitung aller Fahrzeuge von „${name}" gestartet – Fortschritt im Dashboard.`);
+  };
   const runImport = async (id, limit) => { await axios.post(`${API}/admin/sellers/${id}/sync${limit ? `?limit=${limit}` : ""}`); setMsg(`${limit ? "Test-" : "Voll-"}Import gestartet…`); };
 
   const running = status?.running;
@@ -595,6 +629,8 @@ function SellersPanel({ status }) {
                 <button key={n} className="btn-ghost" data-testid={`seller-test-${s.id}-${n}`} disabled={running} onClick={() => runImport(s.id, n)} style={{ padding: "7px 14px", fontSize: 12 }}>Test {n}</button>
               ))}
               <button className="btn-gold" data-testid={`seller-full-${s.id}`} disabled={running} onClick={() => runImport(s.id, null)} style={{ padding: "7px 16px", fontSize: 12 }}>Voll-Import</button>
+              <button className="btn-ghost" data-testid={`seller-reprocess-${s.id}`} disabled={running} onClick={() => reprocessSeller(s.id, s.name)} style={{ padding: "7px 14px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}><RefreshCw size={13} /> KI neu bearbeiten</button>
+              <button className="btn-ghost" data-testid={`seller-delcars-${s.id}`} onClick={() => delCars(s.id, s.name)} style={{ padding: "7px 14px", fontSize: 12, color: "#e0a05f", borderColor: "#e0a05f" }}>Nur Autos löschen</button>
               <button className="btn-ghost" data-testid={`seller-del-${s.id}`} onClick={() => del(s.id)} style={{ padding: "7px 14px", fontSize: 12, color: "#e05f5f", borderColor: "#e05f5f" }}>Löschen</button>
             </div>
           </div>
