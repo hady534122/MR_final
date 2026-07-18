@@ -235,8 +235,9 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
             vehicles_report.append({"badge": badge, "title": car["title"], "price": car.get("price_raw"),
                                     "images": len(images), "blocked": car_blocked, "plates": car_plates})
 
-        # Entfernte Fahrzeuge nur bei vollständigem Voll-Import löschen (nicht bei Abbruch!)
-        if limit is None and not _cancel.is_set():
+        # Entfernte Fahrzeuge NUR löschen, wenn der Scrape erfolgreich Fahrzeuge lieferte
+        # (leeres Ergebnis = Apify-Fehler/Limit -> NIEMALS alle Autos löschen) und nicht abgebrochen.
+        if limit is None and not _cancel.is_set() and len(cars) > 0:
             async for old in db.cars.find({"seller_id": seller["id"], "ad_id": {"$nin": list(current_ids)}}):
                 imgproc.delete_car_images(old["ad_id"])
                 await db.cars.delete_one({"ad_id": old["ad_id"]})
