@@ -366,11 +366,8 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                     pass
             cleaned = bgr
         else:
-            # Innen/Detail: fremde Schilder/Logos konservativ entfernen (Auto geschützt)
-            try:
-                bgr, bg_removed = ai_clean.remove_bg_text(bgr)
-            except Exception:
-                bg_removed = 0
+            # Innen-/Detailfoto: NICHTS anfassen — Originalbild bleibt exakt erhalten
+            # (nur MR-Logo wird gestempelt). Wunsch: Innenraum nie verändern/abschneiden.
             cleaned = bgr
         base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
         logo_size = max(90, int(w * 0.13))

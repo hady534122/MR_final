@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-06 — FINAL: Showroom-Hintergrund + Innenraum unangetastet
+
+- Entscheidung (mit Nutzer bestätigt): kompletter **Hintergrund-Ersatz** statt Logo-Retusche.
+- `composite_studio` = echter **Showroom** (dunkle Wand + diagonales Lichtpanel + heller
+  Boden + Boden-Spiegelung + Kontaktschatten), angelehnt an Referenz-Verkäufer (Karimpour).
+- `refine_alpha`: Kern-Erosion 25 / Rückwachstum 33 -> freischwebende Bodenobjekte
+  (Gullideckel/Bodenreste) werden zuverlässig abgetrennt; Auto bleibt voll intakt (Spiegel/Felgen).
+- **Innenraum-/Detailfotos: KOMPLETT unangetastet** (nur MR-Logo). Kein remove_bg_text mehr
+  auf Innenbildern (Wunsch: Innenraum nie verändern/abschneiden).
+- Studio-Modus für Seyrek (6613596d) aktiv; Karimpour bleibt (echter Showroom im Original).
+- Verifiziert: weißer Golf GTI, schwarzer Golf R, Touran (Front/Seite/Heck) — sauber & professionell.
+- OFFEN: Händlerlogo IM Innenraum (Sitze/Matten) entfernen -> braucht Logo-Template/OCR-Recognition.
+
 ## 2026-06 — Studio-Hintergrund-Pipeline (Freistellen + BG-Ersatz)
 
 ### Neuer Ansatz (Nutzerwunsch: professionelle mobile.de/AS24-Qualität)

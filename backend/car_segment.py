@@ -99,15 +99,26 @@ def refine_alpha(a, bgr=None):
     """Robuste, fast-binäre Maske mit weicher Kante:
     - inklusive Schwelle (fängt blasse Dächer/Backlight)
     - Öffnen kappt dünne Brücken (Schatten/Gullideckel/Bodenreste)
-    - nur größte Komponente behalten
+    - Kern-Erosion + Rückwachstum: NUR der mit dem Auto-Kern verbundene Bereich bleibt
+      (löst freischwebende Bodenobjekte wie Gullideckel zuverlässig ab)
     - innere Löcher füllen -> Auto komplett deckend
     - Kante federn für nahtlosen Übergang."""
     m = (a > 0.35).astype(np.uint8) * 255
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((13, 13), np.uint8))
+    # größte zusammenhängende Komponente
     n, lbl, stats, _ = cv2.connectedComponentsWithStats((m > 0).astype(np.uint8), 8)
     if n > 1:
         biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         m = (lbl == biggest).astype(np.uint8) * 255
+    # Kern-Erosion (bricht dünne Hälse zu Gullideckeln/Bodenresten), größten Kern behalten,
+    # dann kontrolliert zurückwachsen und mit der Originalmaske schneiden.
+    core = cv2.erode(m, np.ones((25, 25), np.uint8), 1)
+    nc, lblc, statsc, _ = cv2.connectedComponentsWithStats((core > 0).astype(np.uint8), 8)
+    if nc > 1:
+        big = 1 + int(np.argmax(statsc[1:, cv2.CC_STAT_AREA]))
+        core = (lblc == big).astype(np.uint8) * 255
+        grown = cv2.dilate(core, np.ones((33, 33), np.uint8), 1)
+        m = cv2.bitwise_and(m, grown)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
     m = _fill_holes(m)
     soft = cv2.GaussianBlur(m.astype(np.float32) / 255.0, (0, 0), 1.6)
@@ -230,31 +241,87 @@ def classify_shot(bgr, a=None):
                     "vehicle_mass": round(vmass, 3), "coverage": round(cov, 3)}
 
 
-def studio_background(H, W):
-    """Sauberer, professioneller Studio-Verlauf (fast weiß oben -> hellgrau unten)."""
-    top = np.array([247, 247, 249], np.float32)
-    bot = np.array([198, 200, 205], np.float32)
-    t = np.linspace(0, 1, H)[:, None, None]
-    bg = (top[None, None, :] * (1 - t) + bot[None, None, :] * t)
-    return np.repeat(bg, W, axis=1).astype(np.float32)
+def showroom_background(H, W, horizon):
+    """Professioneller Showroom-Hintergrund (angelehnt an den Referenz-Look):
+    dunkelgraue Wand mit diagonalem, helleren Licht-Panel oben + heller
+    Fliesenboden unten. `horizon` = y-Position der Wand/Boden-Kante."""
+    bg = np.zeros((H, W, 3), np.float32)
+    # --- Wand (0..horizon) ---
+    wall_top = np.array([40, 40, 42], np.float32)      # dunkles Anthrazit (BGR)
+    wall_bot = np.array([58, 57, 58], np.float32)
+    t = np.linspace(0, 1, max(1, horizon))[:, None, None]
+    wall = wall_top[None, None, :] * (1 - t) + wall_bot[None, None, :] * t
+    bg[:horizon] = np.repeat(wall, W, axis=1)
+    # diagonales, helleres Licht-Panel (weiches Dreieck oben rechts)
+    panel = np.zeros((H, W), np.float32)
+    pts = np.array([[int(W * 0.30), 0], [W, 0], [W, int(horizon * 0.9)],
+                    [int(W * 0.62), int(horizon * 0.55)]], np.int32)
+    cv2.fillPoly(panel, [pts], 1.0)
+    panel = cv2.GaussianBlur(panel, (0, 0), 60)
+    bg[:horizon] += (panel[:horizon, :, None] * np.array([26, 25, 24], np.float32))
+    # zweites, dezentes Panel unten links
+    panel2 = np.zeros((H, W), np.float32)
+    pts2 = np.array([[0, int(horizon * 0.35)], [int(W * 0.42), int(horizon)],
+                     [0, int(horizon)]], np.int32)
+    cv2.fillPoly(panel2, [pts2], 1.0)
+    panel2 = cv2.GaussianBlur(panel2, (0, 0), 55)
+    bg[:horizon] += (panel2[:horizon, :, None] * np.array([10, 10, 10], np.float32))
+    # --- Boden (horizon..H) ---
+    if horizon < H:
+        fh = H - horizon
+        floor_near = np.array([208, 208, 210], np.float32)   # hell an der Kante
+        floor_far = np.array([176, 176, 180], np.float32)     # etwas dunkler vorne
+        tf = np.linspace(0, 1, fh)[:, None, None]
+        floor = floor_near[None, None, :] * (1 - tf) + floor_far[None, None, :] * tf
+        bg[horizon:] = np.repeat(floor, W, axis=1)
+        # weicher Übergang an der Kante (Schattenlinie Wand/Boden)
+        edge = np.zeros((H, W), np.float32)
+        edge[max(0, horizon - 3):horizon + 3] = 1.0
+        edge = cv2.GaussianBlur(edge, (0, 0), 6)
+        bg *= (1 - 0.18 * edge[..., None])
+    return np.clip(bg, 0, 255).astype(np.float32)
 
 
 def composite_studio(bgr, a):
-    """Setzt das freigestellte Auto (Alpha a) auf einen Studio-Hintergrund mit
-    weichem Kontaktschatten. Auto bleibt pixelgenau erhalten."""
+    """Setzt das freigestellte Auto auf einen Showroom-Hintergrund (Wand+Boden) mit
+    Boden-Spiegelung und weichem Kontaktschatten. Auto bleibt pixelgenau erhalten."""
     H, W = bgr.shape[:2]
-    bg = studio_background(H, W)
     ys, xs = np.where(a > 0.5)
-    if len(xs):
-        x0, x1 = int(xs.min()), int(xs.max())
-        ybot = int(ys.max())
-        cx = (x0 + x1) // 2
-        sw = int((x1 - x0) * 0.60)
-        sh = int((x1 - x0) * 0.085) + 8
-        shadow = np.zeros((H, W), np.float32)
-        cv2.ellipse(shadow, (cx, min(H - 1, ybot - sh // 3)), (sw, sh), 0, 0, 360, 1.0, -1)
-        shadow = cv2.GaussianBlur(shadow, (0, 0), 24) * 0.40
-        bg = bg * (1 - shadow[..., None])
+    if len(xs) == 0:
+        return bgr
+    x0, x1 = int(xs.min()), int(xs.max())
+    ybot = int(ys.max())
+    cx = (x0 + x1) // 2
+    # Horizont knapp unter dem Radaufstandspunkt -> Auto steht auf dem Boden
+    horizon = int(min(H - 4, max(H * 0.45, ybot - (x1 - x0) * 0.02)))
+    bg = showroom_background(H, W, horizon)
+
+    # Boden-Spiegelung des Autos (vertikal gespiegelt, unter dem Kontaktpunkt, ausfadend)
+    fbgr = cv2.flip(bgr, 0).astype(np.float32)
+    fa = cv2.flip(a, 0)
+    src_top = max(0, H - ybot)                # Zeile in der gespiegelten Version = ybot
+    refl = np.zeros_like(bg)
+    ra = np.zeros((H, W), np.float32)
+    avail = H - ybot
+    if avail > 8:
+        seg = fbgr[src_top:src_top + avail]
+        sega = fa[src_top:src_top + avail]
+        refl[ybot:ybot + seg.shape[0]] = seg
+        ra[ybot:ybot + sega.shape[0]] = sega
+        # Ausblenden nach unten + Grunddämpfung
+        fade = np.linspace(0.28, 0.0, H)[:, None]
+        ra = ra * fade
+        ra = cv2.GaussianBlur(ra, (0, 0), 2)
+        bg = ra[..., None] * refl + (1 - ra[..., None]) * bg
+
+    # Kontaktschatten
+    sw = int((x1 - x0) * 0.58)
+    sh = int((x1 - x0) * 0.07) + 8
+    shadow = np.zeros((H, W), np.float32)
+    cv2.ellipse(shadow, (cx, min(H - 1, ybot)), (sw, sh), 0, 0, 360, 1.0, -1)
+    shadow = cv2.GaussianBlur(shadow, (0, 0), 22) * 0.45
+    bg = bg * (1 - shadow[..., None])
+
     a3 = a[..., None]
     out = a3 * bgr.astype(np.float32) + (1 - a3) * bg
     return np.clip(out, 0, 255).astype(np.uint8)
