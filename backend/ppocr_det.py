@@ -139,14 +139,24 @@ def _order_clockwise(pts):
     return np.array([tl, tr, br, bl], dtype="float32")
 
 
-def detect(bgr):
-    """Gibt eine Liste von Text-Boxen zurück (jeweils 4 Eckpunkte, np.int32)."""
+def detect(bgr, box_thresh=None, unclip_ratio=None, limit_side=None, thresh=None):
+    """Gibt eine Liste von Text-Boxen zurück (jeweils 4 Eckpunkte, np.int32).
+    Optionale Parameter erlauben einen aggressiveren Durchlauf (niedrigere Schwelle,
+    höhere Auflösung) — z. B. für schwer erkennbare Gebäudeschilder/Logos."""
     if bgr is None or bgr.size == 0:
         return []
     ori = (bgr.shape[0], bgr.shape[1])
-    x = _preprocess(bgr)
+    x = _preprocess(bgr, limit_side or LIMIT_SIDE_LEN)
     if x is None:
         return []
+    if box_thresh is None and unclip_ratio is None and thresh is None:
+        post = _post
+    else:
+        post = _DBPostProcess(
+            thresh=thresh if thresh is not None else 0.3,
+            box_thresh=box_thresh if box_thresh is not None else 0.5,
+            unclip_ratio=unclip_ratio if unclip_ratio is not None else 1.6,
+        )
     sess = _get_sess()
     preds = sess.run(None, {sess.get_inputs()[0].name: x})[0]
     raw = _post(preds, ori)
