@@ -15,9 +15,10 @@ EAST_PATH = Path(os.environ.get("EAST_MODEL_PATH", str(ROOT / "assets" / "east.p
 # Fallback-Download: east.pb (~96 MB) ist zu groß für Git -> in Produktion automatisch laden.
 EAST_URL = os.environ.get(
     "EAST_MODEL_URL",
-    "https://raw.githubusercontent.com/oyyd/frozen_east_text_detection.pb/master/frozen_east_text_detection.pb",
+    "https://github.com/ZER-0-NE/EAST-Detector-for-text-detection-using-OpenCV/raw/master/frozen_east_text_detection.pb",
 )
 _local = threading.local()
+_EAST_DISABLED = False  # wird gesetzt, wenn das EAST-Modell fehlt/ungültig ist -> Pipeline läuft trotzdem
 _download_lock = threading.Lock()
 
 
@@ -53,6 +54,13 @@ def ensure_east_model():
             with open(tmp, "wb") as f:
                 for chunk in r.iter_bytes(1 << 20):
                     f.write(chunk)
+        # Validieren: eine echte .pb ist ~96 MB; ein Git-LFS-Zeiger/Fehlerseite ist winzig.
+        if tmp.stat().st_size < 1_000_000:
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+            raise RuntimeError(f"EAST-Download ungültig ({EAST_URL} lieferte < 1 MB — evtl. Git-LFS-Zeiger)")
         tmp.rename(target)
         EAST_PATH = target
         logger.info("EAST-Modell geladen (%d Bytes)", EAST_PATH.stat().st_size)
@@ -60,12 +68,26 @@ def ensure_east_model():
 
 
 def _get_net():
-    """EAST-Netz pro Thread (thread-safe für parallele Verarbeitung)."""
+    """EAST-Netz pro Thread. Bei fehlendem/ungültigem Modell wird EAST dauerhaft deaktiviert
+    (Rückgabe None) — die Bildverarbeitung läuft dann ohne EAST weiter (PP-OCR bleibt aktiv)."""
+    global _EAST_DISABLED
+    if _EAST_DISABLED:
+        return None
     net = getattr(_local, "net", None)
     if net is None:
-        path = ensure_east_model()
-        net = cv2.dnn.readNet(str(path))
-        _local.net = net
+        try:
+            path = ensure_east_model()
+            if not path or not Path(path).exists() or Path(path).stat().st_size < 1_000_000:
+                raise RuntimeError("EAST-Modell nicht verfügbar oder ungültig")
+            net = cv2.dnn.readNet(str(path))
+            # Sanity-Check: leeres/kaputtes Modell hat keine Layer -> würde bei forward() crashen.
+            if not net.getLayerNames():
+                raise RuntimeError("EAST-Modell hat keine Layer (defekt)")
+            _local.net = net
+        except Exception as e:
+            _EAST_DISABLED = True
+            logger.warning("EAST deaktiviert (%s) — Texterkennung via EAST übersprungen, PP-OCR bleibt aktiv.", e)
+            return None
     return net
 
 
@@ -96,16 +118,24 @@ def _decode(scores, geometry, conf):
 
 
 def detect_text_boxes(bgr, conf=0.5):
-    H, W = bgr.shape[:2]
-    newW = (W // 32) * 32 or 32
-    newH = (H // 32) * 32 or 32
-    newW = min(newW, 640)
-    newH = min(newH, 640)
-    rW, rH = W / float(newW), H / float(newH)
-    blob = cv2.dnn.blobFromImage(bgr, 1.0, (newW, newH), (123.68, 116.78, 103.94), True, False)
     net = _get_net()
-    net.setInput(blob)
-    scores, geometry = net.forward(["feature_fusion/Conv_7/Sigmoid", "feature_fusion/concat_3"])
+    if net is None:
+        return []
+    try:
+        H, W = bgr.shape[:2]
+        newW = (W // 32) * 32 or 32
+        newH = (H // 32) * 32 or 32
+        newW = min(newW, 640)
+        newH = min(newH, 640)
+        rW, rH = W / float(newW), H / float(newH)
+        blob = cv2.dnn.blobFromImage(bgr, 1.0, (newW, newH), (123.68, 116.78, 103.94), True, False)
+        net.setInput(blob)
+        scores, geometry = net.forward(["feature_fusion/Conv_7/Sigmoid", "feature_fusion/concat_3"])
+    except Exception as e:
+        global _EAST_DISABLED
+        _EAST_DISABLED = True
+        logger.warning("EAST-Inferenz fehlgeschlagen (%s) — EAST deaktiviert, PP-OCR bleibt aktiv.", e)
+        return []
     boxes, confs = _decode(scores, geometry, conf)
     if not boxes:
         return []
