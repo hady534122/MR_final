@@ -190,7 +190,8 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
                 # Alle Bilder eines Fahrzeugs PARALLEL verarbeiten
                 rp = seller.get("replace_plate", False)
                 rbt = seller.get("remove_bg_text", False)
-                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt)
+                stb = seller.get("studio_bg", False)
+                tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt, stb)
                          for idx, url in enumerate(src_images)]
                 results = await asyncio.gather(*tasks) if tasks else []
                 media = []
@@ -344,7 +345,8 @@ async def run_reprocess(trigger="reprocess", car_query=None):
             imgproc.delete_car_images(ad_id)
             rp = (smap.get(car.get("seller_id")) or {}).get("replace_plate", False)
             rbt = (smap.get(car.get("seller_id")) or {}).get("remove_bg_text", False)
-            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt)
+            stb = (smap.get(car.get("seller_id")) or {}).get("studio_bg", False)
+            tasks = [loop.run_in_executor(_img_executor, imgproc.process_from_url, url, ad_id, idx, True, rp, rbt, stb)
                      for idx, url in enumerate(src_images)]
             results = await asyncio.gather(*tasks) if tasks else []
             media = []
@@ -419,6 +421,7 @@ class SellerIn(BaseModel):
     round_to: int = 100
     replace_plate: bool = True
     remove_bg_text: bool = False
+    studio_bg: bool = False
 
 
 class SellerUpdate(BaseModel):
@@ -428,6 +431,7 @@ class SellerUpdate(BaseModel):
     active: bool | None = None
     replace_plate: bool | None = None
     remove_bg_text: bool | None = None
+    studio_bg: bool | None = None
 
 
 @api_router.get("/admin/sellers")
@@ -450,6 +454,7 @@ async def add_seller(payload: SellerIn):
         "markup_percent": payload.markup_percent, "round_to": payload.round_to,
         "replace_plate": payload.replace_plate,
         "remove_bg_text": payload.remove_bg_text,
+        "studio_bg": payload.studio_bg,
         "active": True, "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.sellers.insert_one(dict(seller))
@@ -549,7 +554,8 @@ async def toggle_image(ad_id: str, idx: int, payload: ImageBlock):
             loop = asyncio.get_event_loop()
             seller = (await sellers_map()).get(car.get("seller_id")) or {}
             res = await loop.run_in_executor(_img_executor, imgproc.process_from_url, m["source"], ad_id, idx,
-                                             False, seller.get("replace_plate", False), seller.get("remove_bg_text", False))
+                                             False, seller.get("replace_plate", False), seller.get("remove_bg_text", False),
+                                             seller.get("studio_bg", False))
             if res and not res.get("blocked"):
                 m["path"] = res["path"]
                 m["plates"] = res.get("plates_blurred", 0)
@@ -893,6 +899,10 @@ async def startup():
     # EAST- + LaMa-Modell im Hintergrund vorwärmen (lädt sie herunter, falls sie fehlen — z. B. in Produktion)
     threading.Thread(target=ai_clean.ensure_east_model, daemon=True).start()
     threading.Thread(target=ai_clean.ensure_lama_model, daemon=True).start()
+    # ISNet-Freistellung + MobileNetV2-Klassifikator (Studio-Modus) vorwärmen
+    import car_segment
+    threading.Thread(target=car_segment.ensure_model, daemon=True).start()
+    threading.Thread(target=car_segment.ensure_mnet_model, daemon=True).start()
 
 
 @app.on_event("shutdown")

@@ -18,6 +18,13 @@ mehrtausendfach verkauft → muss top & professionell sein.
   - Feste Inpaint-Zonen oben-links (fremdes Grafik-Logo/Pferd) + oben-mitte (www-Wasserzeichen)
   - Kennzeichen zusätzlich via Haar-Cascade + EU-Blau-Streifen
   - MR-Logo (kreisförmig) oben rechts, dezent
+  - **[NEU 2026-06] Studio-Hintergrund-Modus (car_segment.py)**: pro Verkäufer via Feld
+    `studio_bg`. Aussen-Vollbild-Fahrzeuge (MobileNetV2-Klassifikator: vehicle_mass≥0.55 &
+    coverage<0.86) werden per ISNet freigestellt und auf sauberen Studio-Verlauf + Schatten
+    gesetzt → ALLE fremden Logos/Gebäudeschilder garantiert weg. Innen-/Detailfotos werden
+    erkannt und NICHT freigestellt (Original bleibt, nur MR-Logo). Werbebilder weiter geblockt.
+    Modelle lokal: isnet-general-use.onnx (Apache), mobilenetv2.onnx. Admin-Toggle vorhanden.
+    OFFEN: Händlerlogo-Entfernung IM Innenraum (Sitze/Matten) — braucht Logo-Template/OCR-Recognition.
 - **Frontend** React (Schwarz/Gold, Oswald/Barlow Fonts)
 
 ## Implementiert (Stand: Juni 2026)

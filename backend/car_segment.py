@@ -1,0 +1,273 @@
+"""Hochwertige Fahrzeug-Freistellung (Alpha-Matte) via ISNet-general-use (ONNX, Apache-2.0).
+Läuft vollständig lokal auf der CPU (onnxruntime), kein PyTorch/Cloud.
+Liefert eine weiche Alpha-Maske (0..1) in Originalauflösung — inkl. sauberer Kanten an
+Felgen, Spiegeln, Scheiben und Konturen."""
+import os
+import logging
+import threading
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+logger = logging.getLogger("mrautohaus.segment")
+
+ROOT = Path(__file__).parent
+ISNET_PATH = Path(os.environ.get("ISNET_MODEL_PATH", str(ROOT / "assets" / "isnet-general-use.onnx")))
+ISNET_URL = os.environ.get(
+    "ISNET_MODEL_URL",
+    "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+)
+ORT_THREADS = int(os.environ.get("ORT_THREADS", os.environ.get("CV2_THREADS", "1")))
+_INPUT = 1024
+
+_sess = None
+_lock = threading.Lock()
+
+
+def ensure_model():
+    global ISNET_PATH
+    if ISNET_PATH.exists() and ISNET_PATH.stat().st_size > 1_000_000:
+        return ISNET_PATH
+    with _lock:
+        if ISNET_PATH.exists() and ISNET_PATH.stat().st_size > 1_000_000:
+            return ISNET_PATH
+        target = ISNET_PATH
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            t = target.parent / ".w_test"; t.write_text("x"); t.unlink()
+        except Exception:
+            target = Path("/tmp") / "isnet-general-use.onnx"
+        if target.exists() and target.stat().st_size > 1_000_000:
+            ISNET_PATH = target
+            return ISNET_PATH
+        import httpx
+        tmp = target.with_suffix(".part")
+        logger.info("ISNet-Modell fehlt — lade herunter nach %s", target)
+        with httpx.stream("GET", ISNET_URL, timeout=600, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+        tmp.rename(target)
+        ISNET_PATH = target
+        logger.info("ISNet-Modell geladen (%d Bytes)", ISNET_PATH.stat().st_size)
+    return ISNET_PATH
+
+
+def _get_sess():
+    global _sess
+    if _sess is None:
+        with _lock:
+            if _sess is None:
+                import onnxruntime as ort
+                path = ensure_model()
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = ORT_THREADS
+                so.inter_op_num_threads = 1
+                _sess = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+    return _sess
+
+
+def alpha_matte(bgr):
+    """Weiche Alpha-Maske (float32 0..1, HxW) des Vordergrunds (Auto).
+    ISNet-Preprocessing: 1024x1024, /255, Normalisierung mean=0.5 std=1.0."""
+    H, W = bgr.shape[:2]
+    im = cv2.resize(bgr, (_INPUT, _INPUT), interpolation=cv2.INTER_LINEAR)
+    rgb = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    rgb = (rgb - 0.5) / 1.0
+    x = rgb.transpose(2, 0, 1)[None].astype(np.float32)
+    sess = _get_sess()
+    out = sess.run(None, {sess.get_inputs()[0].name: x})[0]
+    d = out[0, 0]
+    d = (d - d.min()) / (d.max() - d.min() + 1e-8)
+    a = cv2.resize(d.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    return np.clip(a, 0, 1)
+
+
+def _fill_holes(m):
+    """Innere Löcher füllen (Scheiben/dunkle Bereiche im Auto), Kontur bleibt erhalten."""
+    h, w = m.shape
+    ff = m.copy()
+    mask = np.zeros((h + 2, w + 2), np.uint8)
+    cv2.floodFill(ff, mask, (0, 0), 255)
+    holes = cv2.bitwise_not(ff)
+    return cv2.bitwise_or(m, holes)
+
+
+def refine_alpha(a, bgr=None):
+    """Robuste, fast-binäre Maske mit weicher Kante:
+    - inklusive Schwelle (fängt blasse Dächer/Backlight)
+    - Öffnen kappt dünne Brücken (Schatten/Gullideckel/Bodenreste)
+    - nur größte Komponente behalten
+    - innere Löcher füllen -> Auto komplett deckend
+    - Kante federn für nahtlosen Übergang."""
+    m = (a > 0.35).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((13, 13), np.uint8))
+    n, lbl, stats, _ = cv2.connectedComponentsWithStats((m > 0).astype(np.uint8), 8)
+    if n > 1:
+        biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        m = (lbl == biggest).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    m = _fill_holes(m)
+    soft = cv2.GaussianBlur(m.astype(np.float32) / 255.0, (0, 0), 1.6)
+    return np.clip(soft, 0, 1)
+
+
+def car_bbox(a, thr=0.5):
+    ys, xs = np.where(a > thr)
+    if len(xs) == 0:
+        return None
+    return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+
+
+# ---------------------------------------------------------------------------
+# Szenen-Klassifikation (MobileNetV2, ImageNet, ONNX) — trennt zuverlässig
+# AUSSEN-Vollbild-Fahrzeug vs. Innenraum/Detail. Nur bei sicherer Aussenaufnahme
+# wird der Hintergrund getauscht; sonst Originalbild (sicher, nie zerstört).
+# ---------------------------------------------------------------------------
+MNET_PATH = Path(os.environ.get("MNET_MODEL_PATH", str(ROOT / "assets" / "mobilenetv2.onnx")))
+CLASSES_PATH = ROOT / "assets" / "imagenet_classes.txt"
+MNET_URL = os.environ.get(
+    "MNET_MODEL_URL",
+    "https://github.com/onnx/models/raw/main/validated/vision/classification/mobilenet/model/mobilenetv2-12.onnx",
+)
+_mnet = None
+_mnet_lock = threading.Lock()
+_CLASSES = None
+_MN_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_MN_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+# Alle „Vollfahrzeug"-Klassen (Karosserie aus jeder Perspektive). Die Summe der
+# Wahrscheinlichkeiten über diese Klassen ("vehicle mass") ist ein robustes Maß dafür,
+# ob ein ganzes Auto im Bild ist — funktioniert auch für Heckaufnahmen (niedrige Top-1).
+VEHICLE_ALL = {
+    "passenger car", "minivan", "minibus", "beach wagon", "moving van",
+    "recreational vehicle", "police van", "ambulance", "school bus",
+    "trolleybus", "streetcar", "limousine", "jeep", "pickup",
+    "station wagon", "tow truck", "trailer truck", "fire engine",
+    "garbage truck",
+}
+
+
+def _load_classes():
+    global _CLASSES
+    if _CLASSES is None:
+        try:
+            _CLASSES = [l.strip() for l in open(CLASSES_PATH)]
+        except Exception:
+            _CLASSES = []
+    return _CLASSES
+
+
+def ensure_mnet_model():
+    global MNET_PATH
+    if MNET_PATH.exists() and MNET_PATH.stat().st_size > 1_000_000:
+        return MNET_PATH
+    with _mnet_lock:
+        if MNET_PATH.exists() and MNET_PATH.stat().st_size > 1_000_000:
+            return MNET_PATH
+        target = MNET_PATH
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            target = Path("/tmp") / "mobilenetv2.onnx"
+        import httpx
+        tmp = target.with_suffix(".part")
+        with httpx.stream("GET", MNET_URL, timeout=300, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+        tmp.rename(target)
+        MNET_PATH = target
+    return MNET_PATH
+
+
+def _get_mnet():
+    global _mnet
+    if _mnet is None:
+        with _mnet_lock:
+            if _mnet is None:
+                import onnxruntime as ort
+                path = ensure_mnet_model()
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = ORT_THREADS
+                so.inter_op_num_threads = 1
+                _mnet = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
+    return _mnet
+
+
+def scene_topk(bgr, k=5):
+    """Top-k ImageNet-Vorhersagen [(name, prob), ...]."""
+    classes = _load_classes()
+    im = cv2.resize(bgr, (224, 224), interpolation=cv2.INTER_LINEAR)
+    rgb = cv2.cvtColor(im, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    rgb = (rgb - _MN_MEAN) / _MN_STD
+    x = rgb.transpose(2, 0, 1)[None].astype(np.float32)
+    sess = _get_mnet()
+    o = sess.run(None, {sess.get_inputs()[0].name: x})[0][0]
+    e = np.exp(o - o.max()); p = e / e.sum()
+    idx = p.argsort()[::-1][:k]
+    return [(classes[i] if i < len(classes) else str(i), float(p[i])) for i in idx]
+
+
+def classify_shot(bgr, a=None):
+    """(is_exterior, info) — nur sichere Aussen-Vollbild-Fahrzeuge -> True.
+
+    Robuste Regel (an echten mobile.de-Bildern getestet, inkl. Heckaufnahmen):
+    - vehicle_mass = Summe der Wahrscheinlichkeiten über alle Vollfahrzeug-Klassen
+      >= 0.55  (ein ganzes Auto ist im Bild), UND
+    - coverage < 0.86 (Kamera nicht IM Auto / Bild nicht komplett von Kabine gefüllt).
+    Innenraum/Detail (Lenkrad, Sitze, Gurt, Cockpit) -> vehicle_mass niedrig ODER
+    coverage sehr hoch -> False -> Original bleibt erhalten (nie zerstört)."""
+    top = scene_topk(bgr, 8)
+    name, conf = top[0]
+    vmass = float(sum(p for n, p in top if n in VEHICLE_ALL))
+    cov = float((a > 0.5).mean()) if a is not None else 0.4
+    is_ext = (vmass >= 0.55) and (0.05 < cov < 0.86)
+    return is_ext, {"top1": name, "conf": round(conf, 3),
+                    "vehicle_mass": round(vmass, 3), "coverage": round(cov, 3)}
+
+
+def studio_background(H, W):
+    """Sauberer, professioneller Studio-Verlauf (fast weiß oben -> hellgrau unten)."""
+    top = np.array([247, 247, 249], np.float32)
+    bot = np.array([198, 200, 205], np.float32)
+    t = np.linspace(0, 1, H)[:, None, None]
+    bg = (top[None, None, :] * (1 - t) + bot[None, None, :] * t)
+    return np.repeat(bg, W, axis=1).astype(np.float32)
+
+
+def composite_studio(bgr, a):
+    """Setzt das freigestellte Auto (Alpha a) auf einen Studio-Hintergrund mit
+    weichem Kontaktschatten. Auto bleibt pixelgenau erhalten."""
+    H, W = bgr.shape[:2]
+    bg = studio_background(H, W)
+    ys, xs = np.where(a > 0.5)
+    if len(xs):
+        x0, x1 = int(xs.min()), int(xs.max())
+        ybot = int(ys.max())
+        cx = (x0 + x1) // 2
+        sw = int((x1 - x0) * 0.60)
+        sh = int((x1 - x0) * 0.085) + 8
+        shadow = np.zeros((H, W), np.float32)
+        cv2.ellipse(shadow, (cx, min(H - 1, ybot - sh // 3)), (sw, sh), 0, 0, 360, 1.0, -1)
+        shadow = cv2.GaussianBlur(shadow, (0, 0), 24) * 0.40
+        bg = bg * (1 - shadow[..., None])
+    a3 = a[..., None]
+    out = a3 * bgr.astype(np.float32) + (1 - a3) * bg
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def studio_from_bgr(bgr):
+    """Komplett-Pipeline für EIN Bild: Freistellen + Klassifizieren.
+    Rückgabe: (out_bgr_or_None, is_exterior, info).
+    out ist None, wenn keine sichere Aussenaufnahme -> Aufrufer behält Original."""
+    a0 = alpha_matte(bgr)
+    is_ext, info = classify_shot(bgr, refine_alpha(a0))
+    if not is_ext:
+        return None, False, info
+    a = refine_alpha(a0)
+    return composite_studio(bgr, a), True, info
+

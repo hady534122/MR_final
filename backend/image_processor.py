@@ -313,7 +313,8 @@ def _lama_remove_box(bgr, box, pad=0.15):
 
 
 def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
-                  replace_plate: bool = False, remove_bg_text: bool = False) -> dict | None:
+                  replace_plate: bool = False, remove_bg_text: bool = False,
+                  studio_bg: bool = False) -> dict | None:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
@@ -330,17 +331,68 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
 
     bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
+    bg_removed = 0
+    n_text = 0
+    plate_count = 0
+    plate_replaced = False
+    studio_applied = False
+
+    # ---- Studio-Modus: Auto freistellen + auf sauberen Hintergrund setzen ----
+    # Nur bei sicherer AUSSEN-Vollbild-Aufnahme (MobileNetV2-Klassifikator). Innen-/
+    # Detailfotos werden NICHT freigestellt -> dort konservative Logo-/Textentfernung,
+    # Originalhintergrund bleibt erhalten (nie zerstört).
+    if studio_bg:
+        # Werbe-/Grafikbild (z. B. Bank-Werbung) weiterhin blockieren
+        try:
+            full_boxes = ai_clean.detect_text_boxes(bgr, conf=0.4)
+            scan_res = ai_clean.scan_image(bgr, full_boxes=full_boxes)
+        except Exception:
+            scan_res = {"block": False, "reason": None, "text_area": 0.0, "text_boxes": 0}
+        if scan and scan_res.get("block"):
+            return {"blocked": True, "reason": scan_res["reason"],
+                    "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
+        try:
+            import car_segment
+            out, is_ext, _info = car_segment.studio_from_bgr(bgr)
+        except Exception:
+            out, is_ext = None, False
+        if is_ext and out is not None:
+            bgr = out
+            studio_applied = True
+            if replace_plate:
+                try:
+                    bgr, _pc = ai_clean.remove_plate_text(bgr)
+                except Exception:
+                    pass
+            cleaned = bgr
+        else:
+            # Innen/Detail: fremde Schilder/Logos konservativ entfernen (Auto geschützt)
+            try:
+                bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+            except Exception:
+                bg_removed = 0
+            cleaned = bgr
+        base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
+        logo_size = max(90, int(w * 0.13))
+        logo = _circular_logo(logo_size)
+        margin = int(w * 0.02)
+        base.alpha_composite(logo, (w - logo_size - margin, margin))
+        final = base.convert("RGB")
+        (MEDIA_DIR / out_name).parent.mkdir(parents=True, exist_ok=True)
+        final.save(MEDIA_DIR / out_name, "JPEG", quality=88, optimize=True)
+        return {
+            "blocked": False, "path": f"cars/{out_name}",
+            "plates_blurred": 0, "plate_replaced": False,
+            "text_removed": 0, "bg_text_removed": bg_removed,
+            "studio_bg": studio_applied, "text_area": 0.0,
+        }
+
     # Scanner: EAST einmal berechnen, Werbe-/Grafikbild erkennen
     full_boxes = ai_clean.detect_text_boxes(bgr, conf=0.4)
     scan_res = ai_clean.scan_image(bgr, full_boxes=full_boxes)
     if scan and scan_res["block"]:
         return {"blocked": True, "reason": scan_res["reason"],
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
-
-    bg_removed = 0
-    n_text = 0
-    plate_count = 0
-    plate_replaced = False
 
     if remove_bg_text:
         # Fremde Hintergrund-Schilder/Logos + Werbe-Kennzeichen sauber entfernen.
@@ -407,12 +459,14 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
 
 
 def process_from_url(url: str, ad_id: str, idx: int = 0, scan: bool = True,
-                     replace_plate: bool = False, remove_bg_text: bool = False) -> dict | None:
+                     replace_plate: bool = False, remove_bg_text: bool = False,
+                     studio_bg: bool = False) -> dict | None:
     data = download_image(url)
     if not data:
         return None
     return process_image(data, f"{ad_id}_{idx}.jpg", scan=scan,
-                         replace_plate=replace_plate, remove_bg_text=remove_bg_text)
+                         replace_plate=replace_plate, remove_bg_text=remove_bg_text,
+                         studio_bg=studio_bg)
 
 
 def retouch_image(ad_id: str, idx: int, boxes: list) -> dict | None:

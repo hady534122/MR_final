@@ -630,7 +630,7 @@ function CarsPanel() {
 
 function SellersPanel({ status }) {
   const [sellers, setSellers] = useState([]);
-  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false });
+  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const load = () => axios.get(`${API}/admin/sellers`).then((r) => setSellers(r.data.sellers));
@@ -641,13 +641,14 @@ function SellersPanel({ status }) {
     setBusy(true); setMsg("Verkäufer wird geprüft…");
     try {
       await axios.post(`${API}/admin/sellers`, { ...form, markup_percent: parseFloat(form.markup_percent), round_to: parseInt(form.round_to) });
-      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false }); setMsg("Verkäufer hinzugefügt ✓"); load();
+      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false }); setMsg("Verkäufer hinzugefügt ✓"); load();
     } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
     setBusy(false);
   };
   const saveMarkup = async (id, markup, round_to) => { await axios.put(`${API}/admin/sellers/${id}`, { markup_percent: parseFloat(markup), round_to: parseInt(round_to) }); load(); };
   const savePlate = async (id, replace_plate) => { await axios.put(`${API}/admin/sellers/${id}`, { replace_plate }); load(); };
   const saveBg = async (id, remove_bg_text) => { await axios.put(`${API}/admin/sellers/${id}`, { remove_bg_text }); load(); };
+  const saveStudio = async (id, studio_bg) => { await axios.put(`${API}/admin/sellers/${id}`, { studio_bg }); load(); };
   const del = async (id) => { if (window.confirm("Verkäufer + zugehörige Fahrzeuge löschen?")) { await axios.delete(`${API}/admin/sellers/${id}`); load(); } };
   const delCars = async (id, name) => {
     if (window.confirm(`Wirklich ALLE Fahrzeuge von „${name}" löschen? (Verkäufer bleibt bestehen, Bilder werden entfernt)`)) {
@@ -684,6 +685,10 @@ function SellersPanel({ status }) {
           <input type="checkbox" data-testid="seller-remove-bg" checked={form.remove_bg_text} onChange={(e) => setForm({ ...form, remove_bg_text: e.target.checked })} />
           Große fremde Gebäudeschilder/Logos im Hintergrund automatisch entfernen (KI)
         </label>
+        <label style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--gold-bright)", cursor: "pointer" }}>
+          <input type="checkbox" data-testid="seller-studio-bg" checked={form.studio_bg} onChange={(e) => setForm({ ...form, studio_bg: e.target.checked })} />
+          ⭐ Studio-Hintergrund: Auto automatisch freistellen &amp; auf sauberen Premium-Hintergrund setzen (entfernt ALLE fremden Logos; Innenraum-Fotos bleiben unangetastet)
+        </label>
         <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
           Tipp: Händler-Link (z. B. home.mobile.de/NAME), der Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder einfach die Verkäufer-Nummer funktionieren.
         </div>
@@ -709,6 +714,10 @@ function SellersPanel({ status }) {
                 <label style={{ marginLeft: 10, display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--silver)", cursor: "pointer" }}>
                   <input type="checkbox" data-testid={`seller-bg-${s.id}`} checked={!!s.remove_bg_text} onChange={(e) => saveBg(s.id, e.target.checked)} />
                   Schilder entfernen
+                </label>
+                <label style={{ marginLeft: 10, display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--gold-bright)", cursor: "pointer" }}>
+                  <input type="checkbox" data-testid={`seller-studio-${s.id}`} checked={!!s.studio_bg} onChange={(e) => saveStudio(s.id, e.target.checked)} />
+                  ⭐ Studio-BG
                 </label>
               </div>
             </div>

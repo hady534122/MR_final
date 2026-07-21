@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-06 — Studio-Hintergrund-Pipeline (Freistellen + BG-Ersatz)
+
+### Neuer Ansatz (Nutzerwunsch: professionelle mobile.de/AS24-Qualität)
+Selektives Logo-Entfernen war unzuverlässig (AB-Gebäudelogo blieb stehen). Neu:
+AUSSEN-Vollbild-Fahrzeuge werden freigestellt und auf einen sauberen Studio-Verlauf
+(hellgrau→weiß) mit weichem Kontaktschatten gesetzt → ALLE fremden Logos/Schilder weg,
+Auto bleibt pixelgenau erhalten. Innen-/Detailfotos bleiben unangetastet.
+
+### Neue Module/Modelle (alle lokal, onnxruntime, kommerziell nutzbar)
+- `car_segment.py` (NEU): ISNet-general-use (Apache-2.0, 178MB) = präzise Alpha-Matte;
+  `refine_alpha` (Löcher füllen, lose Bodenreste/Gullideckel kappen, größte Komponente,
+  gefederte Kante); `composite_studio` (Verlauf + Schatten); `studio_from_bgr`.
+- Szenen-Klassifikator: MobileNetV2 (ImageNet, 14MB). Regel (an echten Bildern getestet,
+  11/11 + Zusatzfälle korrekt): `vehicle_mass ≥ 0.55 AND coverage < 0.86` → Aussenaufnahme.
+  vehicle_mass = Summe der Wahrscheinlichkeiten über NICHT-mehrdeutige Vollfahrzeug-Klassen
+  (convertible/sports car/racer/grille/car wheel/cab AUSGESCHLOSSEN — feuern auf Cockpits).
+- assets: `isnet-general-use.onnx`, `mobilenetv2.onnx`, `imagenet_classes.txt`.
+
+### Integration
+- `image_processor.process_image(..., studio_bg=bool)`: Studio-Zweig läuft VOR dem
+  Werbe-Scanner-Block; Aussenaufnahme → composite_studio (+ optional remove_plate_text bei
+  replace_plate); sonst Original + konservative remove_bg_text. MR-Logo wie gehabt gestempelt.
+- `process_from_url` + alle 3 Aufrufstellen in server.py um `studio_bg` erweitert.
+- Seller-Feld `studio_bg` (SellerIn/SellerUpdate/create + list); Admin-Toggle im Frontend
+  (`seller-studio-bg`, `seller-studio-{id}`). Startup-Warmup für ISNet + MobileNet.
+- ppocr_det.detect() akzeptiert jetzt box_thresh/unclip_ratio/limit_side/thresh (aggressiver Pass).
+
+### Verifiziert (visuell, echte mobile.de-Quellbilder, Seyrek Touran 456382872)
+- Aussen (Front/Seite/¾/Heck) → sauberer Studio-BG, AB-Gebäudelogo & Gebäude komplett weg.
+- Innen (Cockpit/Sitze/Lenkrad-Nah) → Original erhalten, nur MR-Logo. Werbebild → geblockt.
+- ISNet-Inferenz ~7s/Bild (CPU) — ok für Hintergrund-Job.
+
+### OFFEN / NÄCHSTES
+- Innenraum-Händlerlogo-Entfernung (Logo auf Sitzen/Matten) NICHT implementiert — braucht
+  Logo-Template pro Verkäufer ODER OCR-Recognition (aktuell nur Detektion). Best-effort/Next.
+
+
 ## 2026-07-18 — Seyrek Bildbearbeitung: Zerstörung behoben + Admin-Steuerung
 
 ### Bildpipeline (ai_clean.py, image_processor.py) — PIPELINE_VERSION 9
