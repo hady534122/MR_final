@@ -550,6 +550,12 @@ function CarsPanel() {
     setMsg(`KI-Neubearbeitung gestartet für „${(title || "").slice(0, 30)}" … (Fortschritt im Dashboard)`);
     setTimeout(load, 4000);
   };
+  const deleteCar = async (ad_id, title) => {
+    if (window.confirm(`Fahrzeug „${(title || "").slice(0, 40)}" wirklich löschen? (inkl. Bilder)`)) {
+      await axios.delete(`${API}/admin/cars/${ad_id}`);
+      setMsg(`Fahrzeug gelöscht.`); load();
+    }
+  };
 
   const sellerNames = [...new Set(cars.map((c) => c.seller_name).filter(Boolean))];
   const shown = sellerFilter === "all" ? cars : cars.filter((c) => c.seller_name === sellerFilter);
@@ -583,6 +589,7 @@ function CarsPanel() {
               <button className={c.hidden ? "btn-gold" : "btn-ghost"} data-testid={`toggle-hidden-${c.ad_id}`} onClick={() => toggleHidden(c.ad_id, !c.hidden)} style={{ padding: "8px 14px", fontSize: 12 }}>
                 {c.hidden ? "Einblenden" : "Ausblenden"}
               </button>
+              <button className="btn-ghost" data-testid={`delete-car-${c.ad_id}`} onClick={() => deleteCar(c.ad_id, c.title)} style={{ padding: "8px 14px", fontSize: 12, color: "#e05f5f", borderColor: "#e05f5f" }}>Löschen</button>
             </div>
             {open === c.ad_id && (
               <div data-testid={`image-manager-${c.ad_id}`} style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 12, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 10 }}>

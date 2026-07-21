@@ -755,6 +755,16 @@ async def reprocess_car(ad_id: str, background_tasks: BackgroundTasks):
     return {"status": "started"}
 
 
+@api_router.delete("/admin/cars/{ad_id}")
+async def delete_car(ad_id: str):
+    """Löscht EIN einzelnes Fahrzeug (inkl. Bilder)."""
+    if not await db.cars.count_documents({"ad_id": ad_id}):
+        raise HTTPException(status_code=404, detail="Fahrzeug nicht gefunden")
+    imgproc.delete_car_images(ad_id)
+    await db.cars.delete_one({"ad_id": ad_id})
+    return {"status": "deleted", "ad_id": ad_id}
+
+
 @api_router.post("/admin/sellers/{seller_id}/cars/delete")
 async def delete_seller_cars(seller_id: str):
     """Löscht ALLE Fahrzeuge eines Verkäufers (Verkäufer selbst bleibt bestehen)."""

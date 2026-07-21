@@ -5,6 +5,7 @@ Gibt Metadaten zur Nachvollziehbarkeit zurück."""
 import io
 import os
 import threading
+import time
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
@@ -63,12 +64,15 @@ def _circular_logo(size: int) -> Image.Image:
 
 
 def download_image(url: str, timeout: int = 25) -> bytes | None:
-    try:
-        r = httpx.get(url, headers=_HEADERS, timeout=timeout, follow_redirects=True)
-        if r.status_code == 200 and r.content:
-            return r.content
-    except Exception:
-        return None
+    # Mehrere Versuche: verhindert, dass ein Auto bei kurzzeitigem Netzfehler ohne Bild bleibt.
+    for attempt in range(3):
+        try:
+            r = httpx.get(url, headers=_HEADERS, timeout=timeout, follow_redirects=True)
+            if r.status_code == 200 and r.content:
+                return r.content
+        except Exception:
+            pass
+        time.sleep(0.8 * (attempt + 1))
     return None
 
 

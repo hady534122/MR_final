@@ -370,6 +370,7 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
         flat_thr = BG_FLAT_THR
     H, W = bgr.shape[:2]
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     cm = car_mask(bgr)
     cm_bin = (cm > 0).astype(np.uint8)
     polys = detect_text_ocr(bgr)
@@ -391,12 +392,26 @@ def remove_bg_text(bgr, flat_thr=None, car_overlap=0.2):
             continue  # unruhige Umgebung (z. B. Cockpit) -> auslassen
         cv2.fillPoly(m, [pts], 255)
         kept += 1
+    # Fremde ROTE Logo-Flächen (z. B. das „AB"-Gebäudelogo) im OBEREN Hintergrund mitentfernen —
+    # OCR erkennt stilisierte Logos nicht. Streng: nur satt-rot, abseits des Autos, oben, flach.
+    red = (((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170)) & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 70)).astype(np.uint8) * 255
+    red[cm > 0] = 0            # rote Autos/Rücklichter schützen
+    red[int(H * 0.52):] = 0     # nur oberer Hintergrund (Gebäude), nie unten
+    nlbl, lbls, stats, _ = cv2.connectedComponentsWithStats(red, 8)
+    for li in range(1, nlbl):
+        ca = int(stats[li, cv2.CC_STAT_AREA])
+        if ca < 0.0005 * W * H or ca > 0.04 * W * H:
+            continue  # sinnvolle Logo-Größe
+        comp = (lbls == li).astype(np.uint8) * 255
+        if _ring_flat(gray, comp) >= flat_thr * 1.8:
+            continue  # sehr unruhige Umgebung auslassen
+        m = cv2.bitwise_or(m, cv2.dilate(comp, np.ones((7, 7), np.uint8), 1))
+        kept += 1
     if kept == 0:
         return bgr, 0
     # Farbausdehnung: farbige Panel-/Glow-Pixel NAHE den Schildern mitnehmen (z. B. das rote
     # Schild-Panel um die Buchstaben) -> keine roten Restspuren. KONSERVATIV begrenzt, damit
     # weder Boden noch Karosserie mitgefressen werden.
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     near = cv2.dilate(m, np.ones((21, 21), np.uint8), 1)
     colored = ((hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
     m = cv2.bitwise_or(m, cv2.bitwise_and(near, colored))
