@@ -37,3 +37,22 @@
   backend/*.py killen laufende Hintergrund-Tasks. /app/memory und /app/frontend sind sicher.
 - Alternativ Standalone-Skript /app/backend/reprocess_seyrek.py (nohup) für robuste Bulk-Läufe.
 - Scheduler (run_all_sellers, 10/15/21 Berlin) macht VOLL-Import → holt alle 91 Seyrek erneut.
+
+## 2026-07-18 (2) — Stop, Multi-Apify, Einzel-Löschen, Logo-Fix
+
+### Neue Admin-Funktionen (getestet iter 10 + 11, Frontend 100%)
+- **Manuelles Stoppen**: POST /api/admin/stop + _cancel Event; Stop-Button auf Dashboard & Import-Tab. Bricht Import/Neubearbeitung sauber ab (kein Datenverlust).
+- **Mehrere Apify-Konten mit Rotation**: DB-Collection apify_keys; UI (Import-Tab) zum Hinzufügen/Prüfen/Sortieren/Löschen. scrape(tokens) probiert Konten der Reihenfolge nach, wechselt bei 402 (kein Guthaben)/401/403 zum nächsten, scheitert nur wenn ALLE erschöpft. check_token() zeigt Gültigkeit/Plan/Nutzung. .env-Token wird beim Start als „Konto 1" übernommen.
+- **Einzel-Auto löschen**: DELETE /api/admin/cars/{ad_id} + „Löschen"-Button pro Auto.
+- Stärkere Bestätigung bei „Alle Fahrzeuge löschen" (Wort LÖSCHEN eintippen).
+
+### Bild-Pipeline
+- **Fremdes rotes Gebäude-Logo („AB"/AUTOZENTRUM BESTWIG)** wird jetzt entfernt: remove_bg_text erkennt zusätzlich satt-rote Logo-Flächen im oberen Hintergrund (abseits Auto, flach, Größen-/Flächen-Caps). Visuell verifiziert.
+- **download_image**: 3 Versuche mit Backoff -> keine „Kein Bild"-Autos mehr bei kurzzeitigen Netzfehlern.
+- **BUGFIX run_seller_sync**: übergibt jetzt remove_bg_text an die Bildverarbeitung (vorher fehlte es -> falsches MR-Banner + Schilder blieben beim Import).
+- **SICHERHEIT**: leerer Scrape (len(cars)==0) löscht NIE mehr alle Autos des Verkäufers.
+
+### Vorfälle/Stand
+- Seyrek-Autos wurden 2× versehentlich gelöscht (1× manueller Reset, 1× „Nur Autos löschen" während Auto-Test da Playwright confirm auto-bestätigt). Wiederhergestellt per Import: aktuell ~89 Seyrek + 17 Karimpour.
+- 5 Seyrek-Inserate haben nur Händler-Banner als Quelle -> keine echten Fotos (kein Katalogbild).
+- Offen (Idee des Nutzers): separate 2. QA-KI. Aktuell als leichte In-Pipeline-Prüfung (Text + rotes Logo) gelöst; eigenes 2. Modell = mögliche spätere Erweiterung.
