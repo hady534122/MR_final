@@ -56,3 +56,9 @@
 - Seyrek-Autos wurden 2× versehentlich gelöscht (1× manueller Reset, 1× „Nur Autos löschen" während Auto-Test da Playwright confirm auto-bestätigt). Wiederhergestellt per Import: aktuell ~89 Seyrek + 17 Karimpour.
 - 5 Seyrek-Inserate haben nur Händler-Banner als Quelle -> keine echten Fotos (kein Katalogbild).
 - Offen (Idee des Nutzers): separate 2. QA-KI. Aktuell als leichte In-Pipeline-Prüfung (Text + rotes Logo) gelöst; eigenes 2. Modell = mögliche spätere Erweiterung.
+
+## 2026-07-21 — Fix: OpenCV DNN Crash (EAST-Modell)
+- BUG: `OpenCV(4.10) layer_internals.hpp:309 (-215) inputs.size()==requiredOutputs in getMemoryShapes` — trat auf, wenn das EAST-Textmodell fehlte/defekt war (frischer Pod/Produktion; alter Download-URL lieferte einen Git-LFS-Zeiger statt der 96-MB-Datei).
+- FIX ai_clean.py: EAST bringt die Pipeline NIE mehr zum Absturz. `_get_net()` + `detect_text_boxes()` fangen Lade-/Inferenzfehler ab, geben [] zurück und deaktivieren EAST für den Lauf (PP-OCR bleibt aktiv). `ensure_east_model()` validiert den Download (>1 MB, sonst verwerfen). EAST_MODEL_URL auf funktionierenden Nicht-LFS-Mirror (ZER-0-NE-Repo, per Range-Check als echte Binärdatei bestätigt) umgestellt.
+- Verifiziert vom testing_agent (iter 12, 100%) unter absichtlich defektem EAST-Modell: Neubearbeitung läuft durch, Auto behält Bild, kein Crash, 0 bildlose Autos, Katalog ok.
+- Hinweis: Produktion neu deployen, damit der Fix live ist (dort lädt der Pod das Modell dann korrekt bzw. degradiert sicher).
