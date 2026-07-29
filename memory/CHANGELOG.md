@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-06 — Bild-Vergleich AB-Logo: getestet, NICHT zuverlässig (Doku)
+
+- Nutzer wünschte Template-/Bildvergleich für das stilisierte rote „AB"-3D-Logo.
+- Ehrlich getestet (Template aus Quellfoto extrahiert, /tmp/ab_tpl.jpg):
+  * Multi-Scale kantenbasiertes Template-Matching: ex0 (gleiche Ansicht) 0.94, ABER
+    Seitenansicht ex2 nur 0.25 -> versagt bei anderen Blickwinkeln.
+  * ORB-Feature-Matching: 0 Merkmale (glattes, texturarmes Logo) -> unbrauchbar.
+- FAZIT: Bild-Vergleich für dieses Logo unzuverlässig. Zuverlässige Entfernung = kompletter
+  Hintergrund-Ersatz (Studio), der das AB-Logo bei allen normalen Außenbildern entfernt.
+- Kein Bildvergleich integriert (keine falsche Sicherheit). Residual: Heckklappe-offen-Fotos
+  (als "innen" klassifiziert) behalten den echten Hintergrund inkl. Gebäudeschild.
+
 ## 2026-06 — QA-Gate: Fremdmarken-Erkennung + Verify-Schleife (OCR-Recognition)
 
 - Neues Modul `logo_clean.py`: Scan -> fremde Marken entfernen -> erneut scannen -> wiederholen
