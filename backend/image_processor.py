@@ -413,16 +413,17 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
 
     if remove_bg_text:
-        # Fremde Hintergrund-Schilder/Logos + Werbe-Kennzeichen sauber entfernen.
-        # u2net + Flatness-Gates schützen Auto/Karosserie/Cockpit/Reflexe zuverlässig ->
-        # auch auf Innenraumbildern sicher (verifiziert: Armaturenbrett/Radio/Regler bleiben
-        # unangetastet, nur echter Hintergrund durch die Fenster wird berührt). Das frühere
-        # Innen/Außen-Gate (dark_frac) stufte dunkle Außenbilder falsch als „Innenraum" ein
-        # und ließ dort Schilder/Kennzeichen stehen -> deshalb entfernt.
+        # Gezielte Entfernung der FREMD-Händlermarken (z. B. „AB", „AUTOZENTRUM",
+        # „BESTWIG"): lesbarer Händlertext (OCR) + stilisiertes rotes 3D-Logo im
+        # Hintergrund. Auto wird per Maske geschützt, neutraler Hintergrund
+        # (AVIA/Gebäude/Himmel) bleibt erhalten (Wunsch: nur Händler-Branding weg).
+        import logo_clean
+        bg_removed = 0
         try:
-            bgr, bg_removed = ai_clean.remove_bg_text(bgr)
+            bgr, _dealer = logo_clean.remove_dealer_signage(bgr)
+            bg_removed = len(_dealer)
         except Exception:
-            bg_removed = 0
+            logger.exception("Händler-Logo-Entfernung fehlgeschlagen")
         if replace_plate:
             try:
                 bgr, pc = ai_clean.remove_plate_text(bgr)
@@ -431,7 +432,6 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                 pass
             # Zuverlässiges Leeren der Händler-Werbetafel am Kennzeichen (OCR + rote Schrift)
             try:
-                import logo_clean
                 bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
                 if _plate_removed:
                     plate_replaced = True

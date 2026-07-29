@@ -109,6 +109,52 @@ def scan_foreign(bgr, mode="exterior", blacklist=None, mr_region=None, min_score
     return foreign
 
 
+def remove_dealer_signage(bgr, blacklist=None, max_iter=2, top_frac=0.45):
+    """Entfernt die Marken des FREMD-Händlers am GEBÄUDE (oberer Bildbereich, oberhalb
+    des Autos): lesbarer Händlertext (AB/AUTOZENTRUM/BESTWIG/WERKSTATT) via OCR + das
+    stilisierte ROTE 3D-Logo via Rot-Erkennung. Der Bereich über dem Auto ist Gebäude/
+    Himmel -> keine Auto-Schutzmaske nötig (die Wand wird sonst fälschlich geschützt).
+    Rückgabe: (bgr, removed[])."""
+    import ai_clean
+    bl = [_norm(b) for b in (blacklist or []) + DEFAULT_BLACKLIST + ["WERKSTATT", "ALFONS", "SOHN"]]
+    H, W = bgr.shape[:2]
+    ylimit = int(H * top_frac)
+    removed = []
+    for _ in range(max_iter):
+        mask = np.zeros((H, W), np.uint8)
+        found = False
+        # 1) lesbarer Händlertext im oberen Bereich
+        for t in read_texts(bgr):
+            cy = float(t["box"][:, 1].mean())
+            if cy > ylimit or t["score"] < 0.35 or is_mr(t["text"]):
+                continue
+            if is_dealer_mark(t["text"], bl):
+                box = t["box"].astype(np.int32)
+                x0, y0 = box[:, 0].min(), box[:, 1].min()
+                x1, y1 = box[:, 0].max(), box[:, 1].max()
+                pad = int((x1 - x0) * 0.12) + 6
+                cv2.rectangle(mask, (max(0, x0 - pad), max(0, y0 - pad)),
+                              (min(W, x1 + pad), min(H, y1 + pad)), 255, -1)
+                removed.append(t["text"]); found = True
+        # 2) stilisiertes ROTES Händlerlogo im oberen Bereich (z. B. „AB")
+        hsv = cv2.cvtColor(bgr[:ylimit], cv2.COLOR_BGR2HSV)
+        red = (((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 168)) &
+               (hsv[:, :, 1] > 80) & (hsv[:, :, 2] > 55)).astype(np.uint8) * 255
+        red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+        n, lbl, st, _ = cv2.connectedComponentsWithStats(red, 8)
+        for i in range(1, n):
+            a = int(st[i, cv2.CC_STAT_AREA])
+            if 0.0002 * W * H < a < 0.06 * W * H:
+                comp = cv2.dilate((lbl == i).astype(np.uint8) * 255, np.ones((13, 13), np.uint8), 1)
+                full = np.zeros((H, W), np.uint8); full[:ylimit] = comp
+                mask = cv2.bitwise_or(mask, full)
+                found = True
+        if not found or mask.sum() == 0:
+            break
+        ai_clean.lama_inpaint(bgr, mask, dilate=5)
+    return bgr, removed
+
+
 def wipe_plate_ad(bgr, y0=0.70, y1=0.98, x0=0.20, x1=0.80, max_iter=2):
     """Leert das Kennzeichen zuverlässig: entfernt im engen Kennzeichenbereich (unten mittig)
     fremde Händlerwerbung — sowohl lesbaren Text als auch stilisierte ROTE Schrift/Logos.
