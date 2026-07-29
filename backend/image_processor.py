@@ -425,12 +425,8 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
         except Exception:
             logger.exception("Händler-Logo-Entfernung fehlgeschlagen")
         if replace_plate:
-            try:
-                bgr, pc = ai_clean.remove_plate_text(bgr)
-                plate_replaced = pc > 0
-            except Exception:
-                pass
-            # Zuverlässiges Leeren der Händler-Werbetafel am Kennzeichen (OCR + rote Schrift)
+            # NUR die sichere, eng begrenzte Kennzeichen-Werbetext-Entfernung (OCR + harte
+            # Caps). remove_plate_text wurde hier entfernt (konnte die Front beschädigen).
             try:
                 bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
                 if _plate_removed:

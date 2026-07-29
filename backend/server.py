@@ -43,7 +43,7 @@ _sync_lock = asyncio.Lock()
 _cancel = asyncio.Event()  # manuelles Abbrechen von Import/Neubearbeitung
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "9"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "10"))
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",

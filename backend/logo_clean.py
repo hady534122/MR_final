@@ -109,107 +109,176 @@ def scan_foreign(bgr, mode="exterior", blacklist=None, mr_region=None, min_score
     return foreign
 
 
-def remove_dealer_signage(bgr, blacklist=None, max_iter=2, top_frac=0.45):
+def _is_avia(text):
+    """AVIA-Tankstelle (Wunsch: stehen lassen). OCR liest 'AVIA','AV/A' -> 'AVIA','AVA'."""
+    n = _norm(text)
+    return n in ("AVIA", "AVA", "AVLA", "AIA") or (n.startswith("AV") and len(n) <= 5)
+
+
+def remove_dealer_signage(bgr, blacklist=None, max_iter=2, top_frac=0.52, mr_region=None):
     """Entfernt die Marken des FREMD-Händlers am GEBÄUDE (oberer Bildbereich, oberhalb
-    des Autos): lesbarer Händlertext (AB/AUTOZENTRUM/BESTWIG/WERKSTATT) via OCR + das
-    stilisierte ROTE 3D-Logo via Rot-Erkennung. Der Bereich über dem Auto ist Gebäude/
-    Himmel -> keine Auto-Schutzmaske nötig (die Wand wird sonst fälschlich geschützt).
-    Rückgabe: (bgr, removed[])."""
+    des Autos). Robust: JEDER lesbare Text im oberen Hintergrund, der NICHT zur MR-
+    Eigenmarke und NICHT zu AVIA (Tankstelle -> bleibt) gehört, ist Händler-Beschriftung
+    (WERKSTATT/AUTOZENTRUM/BESTWIG/AB usw.) und wird entfernt — unabhängig von OCR-
+    Lesefehlern ('BESTVG','ALOZE','NIRUM'). Zusätzlich das stilisierte ROTE 3D-Logo per
+    entsättigter Rot-Erkennung. Beides NUR auf glatter Gebäudewand (kein Fenster/Struktur)
+    und NIE auf dem Auto (u²-Net-Maske). Rückgabe: (bgr, removed[])."""
     import ai_clean
-    bl = [_norm(b) for b in (blacklist or []) + DEFAULT_BLACKLIST + ["WERKSTATT", "ALFONS", "SOHN"]]
     H, W = bgr.shape[:2]
     ylimit = int(H * top_frac)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    try:
+        cm = ai_clean.car_mask(bgr)
+    except Exception:
+        cm = np.zeros((H, W), np.uint8)
     removed = []
     for _ in range(max_iter):
         mask = np.zeros((H, W), np.uint8)
         found = False
-        # 1) lesbarer Händlertext im oberen Bereich
-        for t in read_texts(bgr):
-            cy = float(t["box"][:, 1].mean())
-            if cy > ylimit or t["score"] < 0.35 or is_mr(t["text"]):
+        avia_zones = []
+        texts = read_texts(bgr)
+        # AVIA-Schutzzonen zuerst sammeln (Rot-Erkennung darf sie nicht anfassen)
+        for t in texts:
+            if _is_avia(t["text"]):
+                b = t["box"].astype(np.int32)
+                ax0, ay0 = b[:, 0].min(), b[:, 1].min()
+                ax1, ay1 = b[:, 0].max(), b[:, 1].max()
+                px = int((ax1 - ax0) * 1.6) + 40
+                py = int((ay1 - ay0) * 2.2) + 40
+                avia_zones.append((ax0 - px, ay0 - py, ax1 + px, ay1 + py))
+
+        def _in_avia(cx, cy):
+            return any(zx0 <= cx <= zx1 and zy0 <= cy <= zy1 for (zx0, zy0, zx1, zy1) in avia_zones)
+
+        # 1) lesbarer FREMD-Text im oberen Hintergrund (alles außer MR & AVIA)
+        for t in texts:
+            box = t["box"].astype(np.int32)
+            x0, y0 = int(box[:, 0].min()), int(box[:, 1].min())
+            x1, y1 = int(box[:, 0].max()), int(box[:, 1].max())
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            if cy > ylimit or t["score"] < 0.35:
                 continue
-            if is_dealer_mark(t["text"], bl):
-                box = t["box"].astype(np.int32)
-                x0, y0 = box[:, 0].min(), box[:, 1].min()
-                x1, y1 = box[:, 0].max(), box[:, 1].max()
-                pad = int((x1 - x0) * 0.12) + 6
-                cv2.rectangle(mask, (max(0, x0 - pad), max(0, y0 - pad)),
-                              (min(W, x1 + pad), min(H, y1 + pad)), 255, -1)
-                removed.append(t["text"]); found = True
-        # 2) stilisiertes ROTES Händlerlogo im oberen Bereich (z. B. „AB")
-        hsv = cv2.cvtColor(bgr[:ylimit], cv2.COLOR_BGR2HSV)
-        red = (((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 168)) &
-               (hsv[:, :, 1] > 80) & (hsv[:, :, 2] > 55)).astype(np.uint8) * 255
-        red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
-        n, lbl, st, _ = cv2.connectedComponentsWithStats(red, 8)
+            if is_mr(t["text"]) or _is_avia(t["text"]) or _in_avia(cx, cy):
+                continue
+            if _in_region(box, mr_region):
+                continue
+            bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+            comp = np.zeros((H, W), np.uint8)
+            cv2.rectangle(comp, (x0, y0), (x1, y1), 255, -1)
+            # nicht auf dem Auto
+            if (comp.astype(bool) & (cm > 0)).sum() / float(bw * bh) > 0.25:
+                continue
+            # nur auf glatter Wand (Fenster/Struktur auslassen)
+            if ai_clean._ring_flat(gray, comp) >= 0.18:
+                continue
+            pad_x = int(bw * 0.18) + 8
+            pad_y = int(bh * 0.45) + 8
+            cv2.rectangle(mask, (max(0, x0 - pad_x), max(0, y0 - pad_y)),
+                          (min(W, x1 + pad_x), min(H, y1 + pad_y)), 255, -1)
+            removed.append(t["text"]); found = True
+
+        # 2) stilisiertes ROTES Händlerlogo (entsättigtes Dunkelrot) im oberen Hintergrund
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        red = (((hsv[:, :, 0] <= 14) | (hsv[:, :, 0] >= 163)) &
+               (hsv[:, :, 1] > 40) & (hsv[:, :, 2] > 45)).astype(np.uint8) * 255
+        red[cm > 0] = 0
+        red[ylimit:] = 0
+        # verstreute Buchstaben-Pixel zu Schild-Regionen verbinden
+        dens = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((23, 65), np.uint8))
+        dens = cv2.dilate(dens, np.ones((9, 9), np.uint8), 1)
+        n, lbl, st, _ = cv2.connectedComponentsWithStats(dens, 8)
         for i in range(1, n):
             a = int(st[i, cv2.CC_STAT_AREA])
-            if 0.0002 * W * H < a < 0.06 * W * H:
-                comp = cv2.dilate((lbl == i).astype(np.uint8) * 255, np.ones((13, 13), np.uint8), 1)
-                full = np.zeros((H, W), np.uint8); full[:ylimit] = comp
-                mask = cv2.bitwise_or(mask, full)
-                found = True
+            x = int(st[i, cv2.CC_STAT_LEFT]); y = int(st[i, cv2.CC_STAT_TOP])
+            ww = int(st[i, cv2.CC_STAT_WIDTH]); hh = int(st[i, cv2.CC_STAT_HEIGHT])
+            cx, cy = x + ww / 2, y + hh / 2
+            if a < 0.0006 * W * H or a > 0.10 * W * H:
+                continue
+            if _in_avia(cx, cy) or _in_region(np.array([[x, y], [x + ww, y + hh]]), mr_region):
+                continue
+            comp = (lbl == i).astype(np.uint8) * 255
+            if ai_clean._ring_flat(gray, comp) >= 0.20:
+                continue  # nur glatte Wand
+            px = int(ww * 0.10) + 8; py = int(hh * 0.20) + 8
+            cv2.rectangle(mask, (max(0, x - px), max(0, y - py)),
+                          (min(W, x + ww + px), min(H, y + hh + py)), 255, -1)
+            found = True
         if not found or mask.sum() == 0:
+            break
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+        mask[cm > 0] = 0  # niemals ins Auto inpainten
+        if mask.sum() == 0:
             break
         ai_clean.lama_inpaint(bgr, mask, dilate=5)
     return bgr, removed
 
 
-def wipe_plate_ad(bgr, y0=0.70, y1=0.98, x0=0.20, x1=0.80, max_iter=2):
-    """Leert das Kennzeichen zuverlässig: entfernt im engen Kennzeichenbereich (unten mittig)
-    fremde Händlerwerbung — sowohl lesbaren Text als auch stilisierte ROTE Schrift/Logos.
-    Auto-Embleme (GTI/TDI am Grill) liegen höher und bleiben unberührt. Hintergrund bleibt.
-    Rückgabe: (bgr, removed[])."""
+_CAR_BADGES = {"GTI", "GTD", "GTE", "TDI", "TSI", "TFSI", "FSI", "VR6", "VW", "R",
+               "RLINE", "4MOTION", "DSG", "BLUEMOTION", "BLUETEC", "AMG", "QUATTRO",
+               "HYBRID", "GT", "SLINE", "MHEV"}
+
+
+def _is_car_badge(text):
+    n = _norm(text)
+    return n in _CAR_BADGES
+
+
+def wipe_plate_ad(bgr, y0=0.55, y1=0.98, x0=0.12, x1=0.88, max_iter=1):
+    """Entfernt Händler-Werbetext AUF dem Kennzeichen (z. B. „AUTOZENTRUM BESTWIG").
+    SICHER: nur lesbarer Fremdtext (OCR) im TIEFEN Kennzeichenbereich (cy>0.76) wird
+    gesammelt, Fahrzeug-Embleme (GTI/TDI am Grill, höher) per Position + Whitelist
+    ausgeschlossen. Die Text-Boxen werden zu EINEM Rechteck vereint (dünne Einzelmasken
+    lassen LaMa das Rot rekonstruieren) und mit harten Größen-/Flächen-Caps entfernt.
+    KEINE breite Rot-Erkennung (zerstörte früher rote Fahrzeugteile). Rückgabe: (bgr, removed[])."""
     import ai_clean
     import ppocr_rec
     H, W = bgr.shape[:2]
     rx0, ry0, rx1, ry1 = int(W * x0), int(H * y0), int(W * x1), int(H * y1)
+    sub = bgr[ry0:ry1, rx0:rx1]
+    if sub.size == 0:
+        return bgr, []
+    try:
+        texts = ppocr_rec.read(sub, box_thresh=0.3, unclip_ratio=1.6, limit_side=1280)
+    except Exception:
+        texts = []
     removed = []
-    for _ in range(max_iter):
-        sub = bgr[ry0:ry1, rx0:rx1]
-        if sub.size == 0:
-            break
-        mask = np.zeros((H, W), np.uint8)
-        found = False
-        # 1) lesbarer Fremdtext (z. B. BESTWIG, AUTOZENTRUM, ALFONS, Bank-/Werbetext)
-        try:
-            for t in ppocr_rec.read(sub, box_thresh=0.25, unclip_ratio=1.8, limit_side=1280):
-                if t["score"] < 0.35 or is_mr(t["text"]):
-                    continue
-                box = t["box"].copy(); box[:, 0] += rx0; box[:, 1] += ry0
-                cv2.fillPoly(mask, [box], 255)
-                removed.append(t["text"]); found = True
-        except Exception:
-            pass
-        # 2) stilisierte ROTE Händlerschrift/Logos (die OCR oft verfehlt)
-        hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
-        red = (((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 168)) &
-               (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
-        red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((5, 17), np.uint8))
-        n, lbl, st, _ = cv2.connectedComponentsWithStats(red, 8)
-        area_sub = sub.shape[0] * sub.shape[1]
-        for i in range(1, n):
-            a = int(st[i, cv2.CC_STAT_AREA])
-            if 50 < a < 0.45 * area_sub:
-                comp = (lbl == i).astype(np.uint8) * 255
-                full = np.zeros((H, W), np.uint8)
-                full[ry0:ry1, rx0:rx1] = comp
-                mask = cv2.bitwise_or(mask, full)
-                found = True
-        if not found:
-            break
-        # Gesamten betroffenen Kennzeichenbereich als EIN Rechteck überstreichen
-        # (verhindert rötliche LaMa-Rekonstruktion bei dünnen Buchstabenmasken).
-        ys, xs = np.where(mask > 0)
-        if len(xs) == 0:
-            break
-        bx0, bx1 = int(xs.min()), int(xs.max())
-        by0, by1 = int(ys.min()), int(ys.max())
-        bw = max(1, bx1 - bx0); bh = max(1, by1 - by0)
-        px = int(bw * 0.35) + 18; py = int(bh * 0.6) + 16
-        rect = np.zeros((H, W), np.uint8)
-        rect[max(0, by0 - py):min(H, by1 + py), max(0, bx0 - px):min(W, bx1 + px)] = 255
-        ai_clean.lama_inpaint(bgr, rect, dilate=4)
+    boxes = []
+    for t in texts:
+        if t["score"] < 0.45 or is_mr(t["text"]) or _is_car_badge(t["text"]):
+            continue
+        if len(_norm(t["text"])) < 2:
+            continue
+        box = t["box"].astype(np.int32).copy()
+        box[:, 0] += rx0; box[:, 1] += ry0
+        bx0, bx1 = int(box[:, 0].min()), int(box[:, 0].max())
+        by0, by1 = int(box[:, 1].min()), int(box[:, 1].max())
+        cy = (by0 + by1) / 2 / H
+        bw, bh = bx1 - bx0, by1 - by0
+        # nur AUF dem Kennzeichen (tief), nicht am Grill (Embleme); nur kleine Textzeilen
+        if cy < 0.76:
+            continue
+        if bw > 0.22 * W or bh > 0.05 * H:
+            continue
+        boxes.append((bx0, by0, bx1, by1))
+        removed.append(t["text"])
+    if not boxes:
+        return bgr, []
+    # Vereintes Rechteck (nur aus OCR-Text abgeleitet -> keine Fahrzeugteile enthalten)
+    ux0 = min(b[0] for b in boxes); uy0 = min(b[1] for b in boxes)
+    ux1 = max(b[2] for b in boxes); uy1 = max(b[3] for b in boxes)
+    uw, uh = ux1 - ux0, uy1 - uy0
+    px = int(uw * 0.20) + 8; py = int(uh * 0.30) + 6
+    ux0 = max(0, ux0 - px); uy0 = max(0, uy0 - py)
+    ux1 = min(W, ux1 + px); uy1 = min(H, uy1 + py)
+    # harte Sicherheits-Caps: das Kennzeichen ist schmal -> niemals die halbe Front.
+    # Höhe bis 0.12H erlaubt (2-zeilige Werbung „AUTOZENTRUM/BESTWIG"), Breite < 0.32W.
+    if (ux1 - ux0) > 0.32 * W or (uy1 - uy0) > 0.12 * H:
+        return bgr, []
+    if (ux1 - ux0) * (uy1 - uy0) > 0.045 * W * H:
+        return bgr, []
+    mask = np.zeros((H, W), np.uint8)
+    mask[uy0:uy1, ux0:ux1] = 255
+    ai_clean.lama_inpaint(bgr, mask, dilate=2)
     return bgr, removed
 
 
