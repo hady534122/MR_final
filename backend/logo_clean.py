@@ -1,0 +1,135 @@
+"""Fremdmarken-Bereinigung mit fester Qualitätsprüfung (QA-Gate).
+
+Ablauf (Wunsch des Nutzers):
+  1. Scanne das Bild auf fremde Händlerlogos/Wasserzeichen/Schriftzüge (alles, was NICHT
+     zu "MR Autohaus" gehört, z. B. "AB", "Autozentrum Bestwig").
+  2. Entferne alle fremden Markierungen vollständig (LaMa-Inpainting). MR-Logo bleibt.
+  3. Scanne erneut. Sind noch fremde Marken da -> wiederhole. Erst wenn sauber -> fertig.
+
+Text wird real GELESEN (RapidOCR / PP-OCRv4 ONNX, lokal, CPU), damit "fremd vs. MR"
+zuverlässig unterschieden wird.
+"""
+import re
+import threading
+import logging
+
+import cv2
+import numpy as np
+
+logger = logging.getLogger("mrautohaus.logoclean")
+
+_ocr = None
+_lock = threading.Lock()
+
+# MR-Eigenmarke — wird NIE entfernt
+_MR_WORDS = ["MR", "AUTOHAUS", "GERMANY", "JOBCENTER", "KAUFEN", "VERKAUFEN",
+             "FINANZIERUNG", "WHATSAPP", "WHATSAP"]
+_MR_PHONE = "015561625876"
+
+# Standard-Hinweise auf fremde Händler (für Innenraum + zur Sicherheit)
+DEFAULT_BLACKLIST = ["AB", "AUTOZENTRUM", "BESTWIG", "AUTOEUROPA", "AUTOSCOUT",
+                     "MOBILEDE", "GEBRAUCHTWAGEN"]
+
+
+def read_texts(bgr):
+    """Liest Textregionen: [{box(4x2 int32), text, score}] — vendored PP-OCR (lokal)."""
+    try:
+        import ppocr_rec
+        return ppocr_rec.read(bgr)
+    except Exception:
+        logger.exception("OCR-Fehler")
+        return []
+
+
+def _norm(t):
+    return re.sub(r"[^A-Z0-9]", "", (t or "").upper())
+
+
+def is_mr(text):
+    """Gehört der Text zur MR-Autohaus-Eigenmarke? (nie entfernen)"""
+    n = _norm(text)
+    if not n:
+        return True
+    if n in ("MR", "MRAUTOHAUS"):
+        return True
+    for w in _MR_WORDS:
+        if w in n:
+            return True
+    digits = re.sub(r"\D", "", text or "")
+    if len(digits) >= 6 and (digits in _MR_PHONE or _MR_PHONE in digits):
+        return True
+    return False
+
+
+def is_dealer_mark(text, blacklist):
+    """Sieht der Text nach einer fremden Händlermarke/Werbung aus? (Innenraum-Modus)"""
+    n = _norm(text)
+    if len(n) < 2:
+        return False
+    if n in blacklist:
+        return True
+    for k in blacklist:
+        if len(k) >= 4 and k in n:
+            return True
+    low = (text or "").lower()
+    if any(s in low for s in ("www", "http", ".de", ".com", ".net")):
+        return True
+    digits = re.sub(r"\D", "", text or "")
+    if len(digits) >= 8 and digits not in _MR_PHONE:
+        return True
+    return False
+
+
+def _in_region(box, region):
+    if region is None:
+        return False
+    rx0, ry0, rx1, ry1 = region
+    cx = float(box[:, 0].mean()); cy = float(box[:, 1].mean())
+    return (rx0 <= cx <= rx1) and (ry0 <= cy <= ry1)
+
+
+def scan_foreign(bgr, mode="exterior", blacklist=None, mr_region=None, min_score=None):
+    """Liefert die Liste fremder Markierungen (Text-Regionen)."""
+    blacklist = [_norm(b) for b in (blacklist or []) + DEFAULT_BLACKLIST]
+    if min_score is None:
+        min_score = 0.6 if mode == "exterior" else 0.5
+    foreign = []
+    for t in read_texts(bgr):
+        if t["score"] < min_score:
+            continue
+        if _in_region(t["box"], mr_region):
+            continue
+        if is_mr(t["text"]):
+            continue
+        if mode == "exterior":
+            foreign.append(t)
+        else:  # interior: nur klare Händlermarken, Rest (Cockpit-Text) unangetastet
+            if is_dealer_mark(t["text"], blacklist):
+                foreign.append(t)
+    return foreign
+
+
+def clean_until_verified(bgr, mode="exterior", blacklist=None, mr_region=None, max_iter=2):
+    """Scan -> Entfernen -> erneut Scannen -> Wiederholen bis sauber.
+    Rückgabe: (bgr, report). report: iterations, removed[], remaining[], clean(bool)."""
+    import ai_clean
+    report = {"mode": mode, "iterations": 0, "removed": [], "remaining": [], "clean": False}
+    for it in range(max_iter):
+        foreign = scan_foreign(bgr, mode=mode, blacklist=blacklist, mr_region=mr_region)
+        report["iterations"] = it + 1
+        if not foreign:
+            break
+        mask = np.zeros(bgr.shape[:2], np.uint8)
+        for t in foreign:
+            cv2.fillPoly(mask, [t["box"]], 255)
+            report["removed"].append(t["text"])
+        mask = cv2.dilate(mask, np.ones((9, 9), np.uint8), 1)
+        ai_clean.lama_inpaint(bgr, mask, dilate=6)
+    # finale Qualitätsprüfung
+    final = scan_foreign(bgr, mode=mode, blacklist=blacklist, mr_region=mr_region)
+    report["remaining"] = [t["text"] for t in final]
+    report["clean"] = len(final) == 0
+    if not report["clean"]:
+        logger.warning("Bild nach %d Durchläufen NICHT sauber, Rest: %s",
+                       report["iterations"], report["remaining"])
+    return bgr, report

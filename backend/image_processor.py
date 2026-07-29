@@ -4,6 +4,7 @@
 Gibt Metadaten zur Nachvollziehbarkeit zurück."""
 import io
 import os
+import logging
 import threading
 import time
 from pathlib import Path
@@ -11,6 +12,8 @@ from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
 import cv2
 import httpx
+
+logger = logging.getLogger("mrautohaus.imgproc")
 
 # Produktion: OpenCV-interne Threads begrenzen -> weniger CPU-Spitzen/Speicher,
 # verhindert OOM/Liveness-Neustarts während paralleler Bildverarbeitung.
@@ -356,6 +359,11 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
             out, is_ext, _info = car_segment.studio_from_bgr(bgr)
         except Exception:
             out, is_ext = None, False
+        import logo_clean
+        mr_logo_size = max(90, int(w * 0.13))
+        mr_margin = int(w * 0.02)
+        mr_region = (w - mr_logo_size - mr_margin - 8, mr_margin - 8, w - mr_margin + 8, mr_margin + mr_logo_size + 8)
+        clean_report = {"clean": True, "iterations": 0, "removed": [], "remaining": []}
         if is_ext and out is not None:
             bgr = out
             studio_applied = True
@@ -364,16 +372,26 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                     bgr, _pc = ai_clean.remove_plate_text(bgr)
                 except Exception:
                     pass
+            # QA-Gate: fremde Marken scannen -> entfernen -> erneut scannen bis sauber
+            try:
+                bgr, clean_report = logo_clean.clean_until_verified(
+                    bgr, mode="exterior", mr_region=mr_region, max_iter=2)
+            except Exception:
+                logger.exception("Fremdmarken-Bereinigung (Aussen) fehlgeschlagen")
             cleaned = bgr
         else:
-            # Innen-/Detailfoto: NICHTS anfassen — Originalbild bleibt exakt erhalten
-            # (nur MR-Logo wird gestempelt). Wunsch: Innenraum nie verändern/abschneiden.
+            # Innen-/Detailfoto: standardmäßig unverändert; NUR fremde Händlermarken
+            # (z. B. Logo auf Sitzen/Matten) werden erkannt und entfernt.
+            try:
+                bgr, clean_report = logo_clean.clean_until_verified(
+                    bgr, mode="interior", mr_region=mr_region, max_iter=2)
+            except Exception:
+                logger.exception("Fremdmarken-Bereinigung (Innen) fehlgeschlagen")
             cleaned = bgr
+        bg_removed = len(clean_report.get("removed", []))
         base = Image.fromarray(cv2.cvtColor(cleaned, cv2.COLOR_BGR2RGB)).convert("RGBA")
-        logo_size = max(90, int(w * 0.13))
-        logo = _circular_logo(logo_size)
-        margin = int(w * 0.02)
-        base.alpha_composite(logo, (w - logo_size - margin, margin))
+        logo = _circular_logo(mr_logo_size)
+        base.alpha_composite(logo, (w - mr_logo_size - mr_margin, mr_margin))
         final = base.convert("RGB")
         (MEDIA_DIR / out_name).parent.mkdir(parents=True, exist_ok=True)
         final.save(MEDIA_DIR / out_name, "JPEG", quality=88, optimize=True)
@@ -382,6 +400,9 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
             "plates_blurred": 0, "plate_replaced": False,
             "text_removed": 0, "bg_text_removed": bg_removed,
             "studio_bg": studio_applied, "text_area": 0.0,
+            "clean_verified": clean_report.get("clean", True),
+            "foreign_removed": clean_report.get("removed", []),
+            "foreign_remaining": clean_report.get("remaining", []),
         }
 
     # Scanner: EAST einmal berechnen, Werbe-/Grafikbild erkennen

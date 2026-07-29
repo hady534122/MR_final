@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-06 — QA-Gate: Fremdmarken-Erkennung + Verify-Schleife (OCR-Recognition)
+
+- Neues Modul `logo_clean.py`: Scan -> fremde Marken entfernen -> erneut scannen -> wiederholen
+  bis sauber (max 2 Durchläufe + finaler Check). Bericht: iterations/removed/remaining/clean.
+- Neues Modul `ppocr_rec.py`: vendored PP-OCRv4 RECOGNITION (ONNX, lokal, CPU). Liest echten
+  Textinhalt (CTC-Decode, Zeichensatz aus ONNX-Metadaten) -> "fremd vs. MR Autohaus" zuverlässig.
+  Nutzt vorhandenen Detektor `ppocr_det.detect` (jetzt mit box_thresh/unclip/limit_side Parametern).
+- `ppocr_det.detect()` um aggressive Parameter erweitert; asset `ppocr_rec.onnx` (10.8MB) hinzugefügt.
+- MR-Eigenmarke (MR/AUTOHAUS/GERMANY/Telefon/WhatsApp/jobcenter...) wird nie entfernt.
+- Integration in `image_processor.process_image` (studio_bg-Zweig):
+  * AUSSEN: Studio-Composite -> Kennzeichen-Werbung weg -> clean_until_verified(exterior:
+    entfernt ALLE Nicht-MR-Texte, score>=0.6) -> MR-Logo stempeln.
+  * INNEN: Original -> clean_until_verified(interior: NUR Händler-Blacklist/URL/Telefon,
+    Cockpit-Text bleibt) -> MR-Logo. Rückgabe enthält clean_verified/foreign_removed/remaining.
+- Startup-Warmup für OCR-Recognition. rapidocr-Paket wieder ENTFERNT (vendored) -> kein
+  opencv-python-Konflikt beim Deploy; Stack bleibt headless (numpy 1.26.4, opencv-headless 4.10).
+- Verifiziert an 5 Bildern + End-to-End (Touran): Aussen sauber (AB-Schild weg, "BESTWIG"
+  am Kennzeichen entfernt), Innen unangetastet.
+- GRENZE: Aufnahmen mit offener Heckklappe werden als "innen" klassifiziert -> echter
+  Gebäude-Hintergrund bleibt; stilisierte 3D-Bausschilder werden per OCR nicht immer gelesen.
+
 ## 2026-06 — FINAL: Showroom-Hintergrund + Innenraum unangetastet
 
 - Entscheidung (mit Nutzer bestätigt): kompletter **Hintergrund-Ersatz** statt Logo-Retusche.

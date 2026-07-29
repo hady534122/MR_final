@@ -903,6 +903,14 @@ async def startup():
     import car_segment
     threading.Thread(target=car_segment.ensure_model, daemon=True).start()
     threading.Thread(target=car_segment.ensure_mnet_model, daemon=True).start()
+    # OCR-Recognition (Fremdmarken-Check) vorwärmen
+    def _warm_rec():
+        try:
+            import ppocr_rec, numpy as _np
+            ppocr_rec.recognize([_np.zeros((32, 96, 3), dtype=_np.uint8)])
+        except Exception:
+            pass
+    threading.Thread(target=_warm_rec, daemon=True).start()
 
 
 @app.on_event("shutdown")
