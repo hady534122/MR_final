@@ -429,6 +429,14 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                 plate_replaced = pc > 0
             except Exception:
                 pass
+            # Zuverlässiges Leeren der Händler-Werbetafel am Kennzeichen (OCR + rote Schrift)
+            try:
+                import logo_clean
+                bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
+                if _plate_removed:
+                    plate_replaced = True
+            except Exception:
+                logger.exception("Kennzeichen-Bereinigung fehlgeschlagen")
         cleaned = bgr
     else:
         # Bestehende Studio-Pipeline (z. B. Karimpour) — unverändert.

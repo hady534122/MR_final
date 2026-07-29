@@ -109,6 +109,64 @@ def scan_foreign(bgr, mode="exterior", blacklist=None, mr_region=None, min_score
     return foreign
 
 
+def wipe_plate_ad(bgr, y0=0.70, y1=0.98, x0=0.20, x1=0.80, max_iter=2):
+    """Leert das Kennzeichen zuverlässig: entfernt im engen Kennzeichenbereich (unten mittig)
+    fremde Händlerwerbung — sowohl lesbaren Text als auch stilisierte ROTE Schrift/Logos.
+    Auto-Embleme (GTI/TDI am Grill) liegen höher und bleiben unberührt. Hintergrund bleibt.
+    Rückgabe: (bgr, removed[])."""
+    import ai_clean
+    import ppocr_rec
+    H, W = bgr.shape[:2]
+    rx0, ry0, rx1, ry1 = int(W * x0), int(H * y0), int(W * x1), int(H * y1)
+    removed = []
+    for _ in range(max_iter):
+        sub = bgr[ry0:ry1, rx0:rx1]
+        if sub.size == 0:
+            break
+        mask = np.zeros((H, W), np.uint8)
+        found = False
+        # 1) lesbarer Fremdtext (z. B. BESTWIG, AUTOZENTRUM, ALFONS, Bank-/Werbetext)
+        try:
+            for t in ppocr_rec.read(sub, box_thresh=0.25, unclip_ratio=1.8, limit_side=1280):
+                if t["score"] < 0.35 or is_mr(t["text"]):
+                    continue
+                box = t["box"].copy(); box[:, 0] += rx0; box[:, 1] += ry0
+                cv2.fillPoly(mask, [box], 255)
+                removed.append(t["text"]); found = True
+        except Exception:
+            pass
+        # 2) stilisierte ROTE Händlerschrift/Logos (die OCR oft verfehlt)
+        hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+        red = (((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 168)) &
+               (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 60)).astype(np.uint8) * 255
+        red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((5, 17), np.uint8))
+        n, lbl, st, _ = cv2.connectedComponentsWithStats(red, 8)
+        area_sub = sub.shape[0] * sub.shape[1]
+        for i in range(1, n):
+            a = int(st[i, cv2.CC_STAT_AREA])
+            if 50 < a < 0.45 * area_sub:
+                comp = (lbl == i).astype(np.uint8) * 255
+                full = np.zeros((H, W), np.uint8)
+                full[ry0:ry1, rx0:rx1] = comp
+                mask = cv2.bitwise_or(mask, full)
+                found = True
+        if not found:
+            break
+        # Gesamten betroffenen Kennzeichenbereich als EIN Rechteck überstreichen
+        # (verhindert rötliche LaMa-Rekonstruktion bei dünnen Buchstabenmasken).
+        ys, xs = np.where(mask > 0)
+        if len(xs) == 0:
+            break
+        bx0, bx1 = int(xs.min()), int(xs.max())
+        by0, by1 = int(ys.min()), int(ys.max())
+        bw = max(1, bx1 - bx0); bh = max(1, by1 - by0)
+        px = int(bw * 0.35) + 18; py = int(bh * 0.6) + 16
+        rect = np.zeros((H, W), np.uint8)
+        rect[max(0, by0 - py):min(H, by1 + py), max(0, bx0 - px):min(W, bx1 + px)] = 255
+        ai_clean.lama_inpaint(bgr, rect, dilate=4)
+    return bgr, removed
+
+
 def clean_until_verified(bgr, mode="exterior", blacklist=None, mr_region=None, max_iter=2):
     """Scan -> Entfernen -> erneut Scannen -> Wiederholen bis sauber.
     Rückgabe: (bgr, report). report: iterations, removed[], remaining[], clean(bool)."""
