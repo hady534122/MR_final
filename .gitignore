@@ -85,3 +85,9 @@ backend/assets/east.pb
 .pw-browsers/chromium_headless_shell-1228/chrome-linux/headless_shell
 backend/assets/lama_fp32.onnx
 backend/assets/isnet-general-use.onnx
+.env
+.env.*
+*.env
+credentials.json
+*.key
+.credentials
