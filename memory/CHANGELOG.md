@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-07-31 — Admin-Passwortschutz (einfacher Login) + vollständige README
+
+- FEATURE (Nutzerwunsch): einfacher Passwortschutz für `/admin` (ein Admin-Passwort, keine User-DB).
+  - Backend (server.py): `ADMIN_PASSWORD` + `JWT_SECRET` aus `.env`; `POST /api/admin/login` (prüft Passwort via `secrets.compare_digest`, gibt 30-Tage-JWT zurück); `GET /api/admin/me`; Middleware `admin_guard` schützt ALLE `/api/admin/*` UND `/api/sync*` mit `Authorization: Bearer <token>` (401 sonst). Ausgenommen: `/admin/login`, `/admin/me`, OPTIONS. CORS-Middleware nach dem Guard hinzugefügt → CORS bleibt äußerste Schicht.
+  - Frontend (App.js): axios-Default-Auth-Header aus `localStorage['mr_admin_token']`; 401-Interceptor (reload/logout, aber NICHT beim Login-Request); `AdminLogin`-Gate + `Admin`-Wrapper (prüft `/admin/me`), `AdminInner` = bisheriges Admin mit „Abmelden"-Button.
+  - Verifiziert: testing_agent iter 13 — Backend 9/9 pass; Frontend Login-Gate/Dashboard/Tabs/Logout/Public-Seite ok. Fix: Falsch-Passwort-Fehlermeldung erscheint jetzt (Interceptor ignoriert `/admin/login`).
+  - Passwort-Default: `mrautohaus2026` (in `/app/memory/test_credentials.md`).
+- DOKU: vollständige `/app/README.md` (Architektur, Ordner, Integrationen, .env-Vorlagen, lokaler Start, DB-Restore, Admin-Bedienung, Deployment/SPA-Fallback, Troubleshooting, Endpunkte).
+- DB-Export in `/app/db_backup/` (mongodump-Archiv + JSON + Anleitung; ohne `apify_keys`).
+
+## 2026-07-31 — Bildbereinigung überarbeitet: AB-Schild sicher entfernen, KEIN Fahrzeugschaden
+
+- ENTSCHEIDUNG (final): nur Fremd-Logos/Texte/Werbung/Kennzeichen-Werbung entfernen, Original-Hintergrund + Fahrzeug 100% unverändert. Kein Studio-Hintergrund, keine Bildgenerierung.
+- ROOT CAUSE gefunden: das rote „AB/AUTOZENTRUM/BESTWIG"-Gebäudeschild ist entsättigtes Dunkelrot (S≈65); alte Rot-Erkennung verlangte S>80 → 0 Treffer → Schild überlebte komplett.
+- FIX logo_clean.py `remove_dealer_signage`: JEDER Nicht-MR/Nicht-AVIA-Text im oberen Hintergrund (OCR, cy<0.52, auf glatter Wand, nicht auf Auto-Maske) + rote Logo-Region (entsättigt, dichtebasiert verbunden) → LaMa-Inpainting. AVIA bleibt (Flat-Wall-Gate + Textfilter).
+- FIX logo_clean.py `wipe_plate_ad`: KEINE breite Rot-Erkennung mehr (fing rote GTI-Zierstreifen/Bremssättel → zerstörte die ganze Front). Jetzt nur OCR-Fremdtext im tiefen Kennzeichenbereich (cy>0.76), Fahrzeug-Embleme (GTI/TDI…) per Whitelist+Position ausgeschlossen, Boxen zu EINEM Rechteck vereint, harte Caps (Breite<0.32W, Höhe<0.12H, Fläche<4.5%) → sonst NICHTS entfernen (Fahrzeugschutz vor Vollständigkeit). `remove_plate_text` aus dem Pfad entfernt (redundant/riskant).
+- image_processor.py: Kennzeichen-Pfad nutzt nur noch das sichere `wipe_plate_ad`. `PIPELINE_VERSION=10`.
+- Verifiziert an echten Seyrek-Roh-Bildern (schwarze Golf R vor AB-Bestwig, GTI Front/Seite, Innenraum): AB-Schild sauber weg, Wand rekonstruiert, AVIA bleibt, Kennzeichen-Werbung entfernt, Innenraum unberührt, Auto in ALLEN Fällen unbeschädigt (agent/visuell getestet, Nutzer-Freigabe für 85er-Massenlauf noch offen).
+
+
 ## 2026-06 — Bild-Vergleich AB-Logo: getestet, NICHT zuverlässig (Doku)
 
 - Nutzer wünschte Template-/Bildvergleich für das stilisierte rote „AB"-3D-Logo.

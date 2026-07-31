@@ -14,7 +14,9 @@ if (_savedToken) axios.defaults.headers.common["Authorization"] = `Bearer ${_sav
 axios.interceptors.response.use(
   (r) => r,
   (err) => {
-    if (err.response && err.response.status === 401) {
+    const url = err.config?.url || "";
+    // Login-Request NICHT abfangen -> AdminLogin kann die Fehlermeldung anzeigen
+    if (err.response && err.response.status === 401 && !url.includes("/admin/login")) {
       localStorage.removeItem(ADMIN_TOKEN_KEY);
       delete axios.defaults.headers.common["Authorization"];
       if (window.location.pathname.startsWith("/admin")) window.location.reload();

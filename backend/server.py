@@ -913,7 +913,8 @@ _ADMIN_OPEN = ("/api/admin/login", "/api/admin/me")
 @app.middleware("http")
 async def admin_guard(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/admin") and not path.startswith(_ADMIN_OPEN) and request.method != "OPTIONS":
+    protected = path.startswith("/api/admin") or path.startswith("/api/sync")
+    if protected and not path.startswith(_ADMIN_OPEN) and request.method != "OPTIONS":
         auth = request.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
         if not _valid_admin_token(token):

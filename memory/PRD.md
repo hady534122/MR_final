@@ -1,5 +1,13 @@
 # MR Autohaus Germany — Auto-Import & Admin-Portal
 
+## Stand 2026-07-31
+- ✅ Admin-Login (einfacher Passwortschutz, `ADMIN_PASSWORD`, JWT) — backend-erzwungen für alle `/api/admin/*` + `/api/sync*`. Frontend-Gate + Logout. (getestet iter 13)
+- ✅ Bildbereinigung v10: AB/AUTOZENTRUM/BESTWIG-Schilder + Kennzeichen-Werbung sicher entfernen, Fahrzeug/Hintergrund unverändert, AVIA bleibt, Innenraum unberührt. Kein Studio-BG. `PIPELINE_VERSION=10`.
+- ✅ Vollständige `/app/README.md` (Setup/Deploy/Troubleshooting) + DB-Export in `/app/db_backup/`.
+- Offen: Nutzer-Freigabe für 85er-Massen-Neubearbeitung; Hersteller-/Markenfilter (P1); optional Innenraum-Fußmatte / „BANK 11"-Heckwerbung entfernen.
+- Hinweis Produktion: Login-Feature erfordert Redeploy; bei Self-Hosting SPA-Fallback (nginx `try_files … /index.html`) für `/admin`.
+
+
 ## Problem Statement
 Website/Programm, das Autos automatisch von der mobile.de-Händlerseite
 https://home.mobile.de/KARIMPOURAUTOHANDEL holt: neue Fahrzeuge hinzufügen, verkaufte
