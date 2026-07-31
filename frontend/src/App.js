@@ -7,6 +7,22 @@ import { Phone, MessageCircle, Gauge, Calendar, Fuel, Zap, ArrowLeft, RefreshCw,
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
+// ---- Admin-Auth: Token aus localStorage laden + bei 401 abmelden ----
+const ADMIN_TOKEN_KEY = "mr_admin_token";
+const _savedToken = typeof localStorage !== "undefined" ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+if (_savedToken) axios.defaults.headers.common["Authorization"] = `Bearer ${_savedToken}`;
+axios.interceptors.response.use(
+  (r) => r,
+  (err) => {
+    if (err.response && err.response.status === 401) {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+      delete axios.defaults.headers.common["Authorization"];
+      if (window.location.pathname.startsWith("/admin")) window.location.reload();
+    }
+    return Promise.reject(err);
+  }
+);
+
 const PHONE = "0155 616 25876";
 const PHONE_TEL = "+4915561625876";
 const WA = `https://wa.me/4915561625876`;
@@ -889,7 +905,7 @@ function SettingsPanel() {
   );
 }
 
-function Admin() {
+function AdminInner() {
   const [tab, setTab] = useState("dashboard");
   const [status, setStatus] = useState(null);
   const [sched, setSched] = useState(null);
@@ -900,6 +916,11 @@ function Admin() {
     return () => clearInterval(t);
   }, [tab]);
   const onSync = async () => { await axios.post(`${API}/sync`); setTimeout(load, 2000); };
+  const logout = () => {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    delete axios.defaults.headers.common["Authorization"];
+    window.location.reload();
+  };
   const schedText = sched && sched.hours?.length
     ? sched.hours.map((h) => `${String(h).padStart(2, "0")}:${String(sched.minute || 0).padStart(2, "0")}`).join(" · ")
     : "—";
@@ -907,7 +928,11 @@ function Admin() {
   const ls = status?.last_sync || {};
   return (
     <div style={{ maxWidth: 1080, margin: "0 auto", padding: "36px 22px 80px" }}>
-      <h1 className="font-head" style={{ fontSize: 30, fontWeight: 700 }}>ADMIN <span className="gold-text">PORTAL</span></h1>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+        <h1 className="font-head" style={{ fontSize: 30, fontWeight: 700 }}>ADMIN <span className="gold-text">PORTAL</span></h1>
+        <button className="btn-ghost" data-testid="admin-logout-btn" onClick={logout}
+          style={{ padding: "8px 16px", fontSize: 13 }}>Abmelden</button>
+      </div>
       <div className="gold-line" style={{ width: 90, margin: "10px 0 26px" }} />
       <AdminNav tab={tab} setTab={setTab} />
 
@@ -950,6 +975,52 @@ function Admin() {
       {tab === "settings" && <SettingsPanel />}
     </div>
   );
+}
+
+function AdminLogin({ onOk }) {
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    try {
+      const r = await axios.post(`${API}/admin/login`, { password: pw });
+      const token = r.data.token;
+      localStorage.setItem(ADMIN_TOKEN_KEY, token);
+      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+      onOk();
+    } catch (e) {
+      setErr(e.response?.status === 401 ? "Falsches Passwort." : "Anmeldung fehlgeschlagen.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <div style={{ maxWidth: 380, margin: "80px auto", padding: "0 22px" }} className="fade-in">
+      <h1 className="font-head" style={{ fontSize: 28, fontWeight: 700 }}>ADMIN <span className="gold-text">LOGIN</span></h1>
+      <div className="gold-line" style={{ width: 80, margin: "10px 0 26px" }} />
+      <form onSubmit={submit} className="spec-chip" style={{ padding: 24 }}>
+        <label style={{ fontSize: 12, color: "var(--muted)" }}>Passwort</label>
+        <input data-testid="admin-login-password" type="password" value={pw} autoFocus
+          onChange={(e) => setPw(e.target.value)} placeholder="Admin-Passwort"
+          style={{ width: "100%", marginTop: 6, marginBottom: 16 }} />
+        <button className="btn-gold" data-testid="admin-login-btn" type="submit" disabled={busy || !pw}
+          style={{ width: "100%", padding: "12px 0" }}>{busy ? "Anmelden…" : "Anmelden"}</button>
+        {err && <div data-testid="admin-login-error" style={{ marginTop: 12, color: "#e05f5f", fontSize: 13 }}>{err}</div>}
+      </form>
+    </div>
+  );
+}
+
+function Admin() {
+  const [authed, setAuthed] = useState(null); // null=prüft, false=Login, true=ok
+  useEffect(() => {
+    const tok = localStorage.getItem(ADMIN_TOKEN_KEY);
+    if (!tok) { setAuthed(false); return; }
+    axios.get(`${API}/admin/me`).then((r) => setAuthed(!!r.data.authenticated)).catch(() => setAuthed(false));
+  }, []);
+  if (authed === null) return <div style={{ textAlign: "center", padding: 80, color: "var(--muted)" }}>Lädt…</div>;
+  if (!authed) return <AdminLogin onOk={() => setAuthed(true)} />;
+  return <AdminInner />;
 }
 
 function App() {

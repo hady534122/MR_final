@@ -1,7 +1,11 @@
-from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks
+from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks, Request
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+import jwt
+import secrets
+import time
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel
 import os
@@ -44,6 +48,23 @@ _cancel = asyncio.Event()  # manuelles Abbrechen von Import/Neubearbeitung
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
 PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "10"))
+
+# ---- Admin-Passwortschutz (einfacher Login, ein Admin-Passwort) ----
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "mrautohaus2026")
+JWT_SECRET = os.environ.get("JWT_SECRET", "bitte-in-.env-ein-langes-zufaelliges-JWT_SECRET-setzen")
+JWT_ALG = "HS256"
+
+
+def _make_admin_token():
+    payload = {"sub": "admin", "iat": int(time.time()), "exp": int(time.time()) + 60 * 60 * 24 * 30}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
+
+
+def _valid_admin_token(token: str) -> bool:
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG]).get("sub") == "admin"
+    except Exception:
+        return False
 
 DEFAULT_SELLER = {
     "name": "Karimpour Autohandel",
@@ -411,6 +432,25 @@ async def get_car(ad_id: str):
 async def get_dealer():
     d = await db.meta.find_one({"_id": "dealer"}, {"_id": 0})
     return d or {}
+
+
+# ---------------- Admin-Login (einfacher Passwortschutz) ----------------
+class AdminLogin(BaseModel):
+    password: str
+
+
+@api_router.post("/admin/login")
+async def admin_login(payload: AdminLogin):
+    if not secrets.compare_digest((payload.password or "").strip(), ADMIN_PASSWORD):
+        raise HTTPException(status_code=401, detail="Falsches Passwort")
+    return {"token": _make_admin_token()}
+
+
+@api_router.get("/admin/me")
+async def admin_me(request: Request):
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:] if auth.startswith("Bearer ") else ""
+    return {"authenticated": _valid_admin_token(token)}
 
 
 # ---------------- Sellers ----------------
@@ -863,6 +903,23 @@ async def reset_all():
 
 app.include_router(api_router)
 app.mount("/api/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
+
+
+# ---- Schutz: alle /api/admin/* Endpunkte brauchen ein gültiges Admin-Token ----
+# Ausgenommen: Login, Me-Check und CORS-Preflight (OPTIONS).
+_ADMIN_OPEN = ("/api/admin/login", "/api/admin/me")
+
+
+@app.middleware("http")
+async def admin_guard(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/admin") and not path.startswith(_ADMIN_OPEN) and request.method != "OPTIONS":
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        if not _valid_admin_token(token):
+            return JSONResponse(status_code=401, content={"detail": "Nicht angemeldet"})
+    return await call_next(request)
+
 
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
