@@ -401,10 +401,12 @@ async def root():
 
 
 @api_router.get("/cars")
-async def get_cars(fuel: str | None = None, sort: str = "newest", seller_id: str | None = None):
+async def get_cars(fuel: str | None = None, make: str | None = None, sort: str = "newest", seller_id: str | None = None):
     query = {"active": True, "hidden": {"$ne": True}}
     if fuel:
         query["fuel"] = fuel
+    if make:
+        query["make"] = make
     if seller_id:
         query["seller_id"] = seller_id
     smap = await sellers_map()
@@ -418,6 +420,14 @@ async def get_cars(fuel: str | None = None, sort: str = "newest", seller_id: str
     else:
         cars.sort(key=lambda x: x.get("first_seen") or "", reverse=True)
     return {"count": len(cars), "cars": cars}
+
+
+@api_router.get("/makes")
+async def get_makes():
+    """Verfügbare Marken (für den öffentlichen Marken-Filter), alphabetisch sortiert."""
+    makes = await db.cars.distinct("make", {"active": True, "hidden": {"$ne": True}})
+    makes = sorted([m for m in makes if m])
+    return {"makes": makes}
 
 
 @api_router.get("/cars/{ad_id}")

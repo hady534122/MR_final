@@ -113,19 +113,23 @@ function Home() {
   const [cars, setCars] = useState([]);
   const [loading, setLoading] = useState(true);
   const [fuel, setFuel] = useState("");
+  const [make, setMake] = useState("");
+  const [makes, setMakes] = useState([]);
   const [sort, setSort] = useState("newest");
 
   const load = () => {
     setLoading(true);
     const params = new URLSearchParams();
     if (fuel) params.set("fuel", fuel);
+    if (make) params.set("make", make);
     params.set("sort", sort);
     axios.get(`${API}/cars?${params.toString()}`).then((r) => {
       setCars(r.data.cars);
       setLoading(false);
     }).catch(() => setLoading(false));
   };
-  useEffect(load, [fuel, sort]);
+  useEffect(load, [fuel, make, sort]);
+  useEffect(() => { axios.get(`${API}/makes`).then((r) => setMakes(r.data.makes || [])).catch(() => {}); }, []);
 
   const fuels = [...new Set(cars.map((c) => c.fuel).filter(Boolean))];
 
@@ -140,6 +144,10 @@ function Home() {
           </div>
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--muted)" }}><Filter size={16} /></div>
+            <select data-testid="filter-make" value={make} onChange={(e) => setMake(e.target.value)}>
+              <option value="">Alle Marken</option>
+              {makes.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
             <select data-testid="filter-fuel" value={fuel} onChange={(e) => setFuel(e.target.value)}>
               <option value="">Alle Kraftstoffe</option>
               {fuels.map((f) => <option key={f} value={f}>{f}</option>)}

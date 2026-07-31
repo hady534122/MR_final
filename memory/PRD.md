@@ -1,6 +1,7 @@
 # MR Autohaus Germany — Auto-Import & Admin-Portal
 
 ## Stand 2026-07-31
+- ✅ Marken-Filter (öffentlich): Dropdown „Alle Marken" auf der Fahrzeugseite. Backend `GET /api/makes` + `GET /api/cars?make=`; Marke aus Titel abgeleitet (`apify_scraper.extract_make`, z. B. Volkswagen->VW, Mercedes-Benz->Mercedes), 102 Bestandsautos migriert.
 - ✅ Admin-Login (einfacher Passwortschutz, `ADMIN_PASSWORD`, JWT) — backend-erzwungen für alle `/api/admin/*` + `/api/sync*`. Frontend-Gate + Logout. (getestet iter 13)
 - ✅ Bildbereinigung v10: AB/AUTOZENTRUM/BESTWIG-Schilder + Kennzeichen-Werbung sicher entfernen, Fahrzeug/Hintergrund unverändert, AVIA bleibt, Innenraum unberührt. Kein Studio-BG. `PIPELINE_VERSION=10`.
 - ✅ Vollständige `/app/README.md` (Setup/Deploy/Troubleshooting) + DB-Export in `/app/db_backup/`.

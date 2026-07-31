@@ -41,6 +41,37 @@ def _clean_img(u):
     return re.sub(r"\?rule=mo-\d+(\.jpg)?", "?rule=mo-1600", u)
 
 
+# Marken-Erkennung aus dem Titel (mobile.de liefert kein separates "Make"-Feld).
+# Längere/mehrteilige Marken zuerst; Anzeige-Name normalisiert (Volkswagen->VW, Mercedes-Benz->Mercedes).
+_MAKE_ALIASES = [
+    ("mercedes-benz", "Mercedes"), ("mercedes benz", "Mercedes"), ("mercedes", "Mercedes"),
+    ("volkswagen", "VW"), ("vw", "VW"),
+    ("alfa romeo", "Alfa Romeo"), ("land rover", "Land Rover"), ("range rover", "Land Rover"),
+    ("aston martin", "Aston Martin"), ("rolls-royce", "Rolls-Royce"),
+    ("audi", "Audi"), ("bmw", "BMW"), ("opel", "Opel"), ("ford", "Ford"), ("porsche", "Porsche"),
+    ("skoda", "Škoda"), ("škoda", "Škoda"), ("seat", "Seat"), ("cupra", "Cupra"), ("toyota", "Toyota"),
+    ("renault", "Renault"), ("peugeot", "Peugeot"), ("citroen", "Citroën"), ("citroën", "Citroën"),
+    ("fiat", "Fiat"), ("hyundai", "Hyundai"), ("kia", "Kia"), ("mazda", "Mazda"), ("nissan", "Nissan"),
+    ("volvo", "Volvo"), ("mini", "Mini"), ("smart", "Smart"), ("jaguar", "Jaguar"), ("tesla", "Tesla"),
+    ("dacia", "Dacia"), ("suzuki", "Suzuki"), ("honda", "Honda"), ("mitsubishi", "Mitsubishi"),
+    ("jeep", "Jeep"), ("chevrolet", "Chevrolet"), ("chrysler", "Chrysler"), ("dodge", "Dodge"),
+    ("lexus", "Lexus"), ("subaru", "Subaru"), ("maserati", "Maserati"), ("bentley", "Bentley"),
+    ("lamborghini", "Lamborghini"), ("ferrari", "Ferrari"), ("abarth", "Abarth"), ("mg", "MG"), ("ds", "DS"),
+]
+
+
+def extract_make(title):
+    """Marke aus dem Fahrzeugtitel ableiten (z. B. 'Volkswagen Golf ...' -> 'VW')."""
+    t = (title or "").strip().lower()
+    if not t:
+        return None
+    for prefix, disp in _MAKE_ALIASES:
+        if t == prefix or t.startswith(prefix + " ") or t.startswith(prefix + "-"):
+            return disp
+    first = re.split(r"[\s\-]+", t)[0]
+    return first[:1].upper() + first[1:] if first else None
+
+
 def _map_item(it) -> dict:
     attrs = it.get("attributes") or {}
     price = ((it.get("price") or {}).get("total") or {})
@@ -58,6 +89,7 @@ def _map_item(it) -> dict:
     return {
         "ad_id": str(it.get("id")),
         "title": (it.get("title") or "").strip(),
+        "make": extract_make(it.get("title")),
         "price": amount,
         "price_raw": _fmt_price(amount),
         "monthly_rate": None,
