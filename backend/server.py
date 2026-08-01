@@ -47,7 +47,7 @@ _sync_lock = asyncio.Lock()
 _cancel = asyncio.Event()  # manuelles Abbrechen von Import/Neubearbeitung
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "10"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "11"))
 
 # ---- Admin-Passwortschutz (einfacher Login, ein Admin-Passwort) ----
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "mrautohaus2026")

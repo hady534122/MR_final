@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-07-31 — Kennzeichen-Entfernung: Diagnose + robuster + Debug-Logs
+- Diagnose: Für Seyrek (remove_bg_text=True) entfernt NUR `wipe_plate_ad` (OCR→LaMa) das Kennzeichen; der EU-Streifen-Pfad (`_detect_plates`/`_overlay_mr_plate`) im else-Zweig greift bei roten Händler-Werbeschildern (ohne blauen EU-Streifen) nicht. `_detect_plate_yolo` existiert nicht.
+- Preview verifiziert: 4/4 echte Front-Bilder (GLC/A250/Touran/Polo) → Kennzeichen entfernt, Auto unbeschädigt.
+- Verbesserung `wipe_plate_ad`: kleine/entfernte Kennzeichen werden vor OCR hochskaliert (bis 1000px Breite) → deutlich bessere Texterkennung. Bewährte Caps/Schwellen beibehalten (cy≥0.74, Breite<0.22W, Höhe<0.05H).
+- Debug-Logs ergänzt (logger.info): `wipe_plate_ad: N OCR-Boxen, davon M Kennzeichen-Werbetext [...]` und `PLATE-Pfad (bild): wipe_plate_ad entfernt=... -> plate_replaced=...`.
+- `PIPELINE_VERSION=11`.
+
+
 ## 2026-07-31 — Admin-Passwortschutz (einfacher Login) + vollständige README
 
 - FEATURE (Nutzerwunsch): einfacher Passwortschutz für `/admin` (ein Admin-Passwort, keine User-DB).

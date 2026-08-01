@@ -431,6 +431,8 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                 bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
                 if _plate_removed:
                     plate_replaced = True
+                logger.info("PLATE-Pfad (%s): wipe_plate_ad entfernt=%s -> plate_replaced=%s",
+                            out_name, _plate_removed, plate_replaced)
             except Exception:
                 logger.exception("Kennzeichen-Bereinigung fehlgeschlagen")
         cleaned = bgr

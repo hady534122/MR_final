@@ -237,9 +237,17 @@ def wipe_plate_ad(bgr, y0=0.55, y1=0.98, x0=0.12, x1=0.88, max_iter=1):
     sub = bgr[ry0:ry1, rx0:rx1]
     if sub.size == 0:
         return bgr, []
+    # Kleine/entfernte Kennzeichen hochskalieren -> OCR liest den Werbetext deutlich besser
+    scale = 1.0
+    if 0 < sub.shape[1] < 1000:
+        scale = 1000.0 / sub.shape[1]
+        sub_ocr = cv2.resize(sub, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    else:
+        sub_ocr = sub
     try:
-        texts = ppocr_rec.read(sub, box_thresh=0.3, unclip_ratio=1.6, limit_side=1280)
+        texts = ppocr_rec.read(sub_ocr, box_thresh=0.3, unclip_ratio=1.6, limit_side=1280)
     except Exception:
+        logger.exception("wipe_plate_ad OCR-Fehler")
         texts = []
     removed = []
     boxes = []
@@ -248,19 +256,21 @@ def wipe_plate_ad(bgr, y0=0.55, y1=0.98, x0=0.12, x1=0.88, max_iter=1):
             continue
         if len(_norm(t["text"])) < 2:
             continue
-        box = t["box"].astype(np.int32).copy()
+        box = (t["box"].astype(np.float32) / scale).astype(np.int32)
         box[:, 0] += rx0; box[:, 1] += ry0
         bx0, bx1 = int(box[:, 0].min()), int(box[:, 0].max())
         by0, by1 = int(box[:, 1].min()), int(box[:, 1].max())
         cy = (by0 + by1) / 2 / H
         bw, bh = bx1 - bx0, by1 - by0
         # nur AUF dem Kennzeichen (tief), nicht am Grill (Embleme); nur kleine Textzeilen
-        if cy < 0.76:
+        if cy < 0.74:
             continue
         if bw > 0.22 * W or bh > 0.05 * H:
             continue
         boxes.append((bx0, by0, bx1, by1))
         removed.append(t["text"])
+    logger.info("wipe_plate_ad: %d OCR-Boxen, davon %d Kennzeichen-Werbetext %s",
+                len(texts), len(boxes), removed)
     if not boxes:
         return bgr, []
     # Vereintes Rechteck (nur aus OCR-Text abgeleitet -> keine Fahrzeugteile enthalten)
