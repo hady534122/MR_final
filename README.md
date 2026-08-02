@@ -116,7 +116,7 @@ APIFY_TOKEN="HIER_DEIN_APIFY_TOKEN"
 APIFY_ACTOR="3x1t~mobile-de-scraper-ppr"
 APIFY_MAX_ITEMS="500"
 MAX_IMAGES_PER_CAR="40"
-ADMIN_PASSWORD="mrautohaus2026"
+ADMIN_PASSWORD="dein-sicheres-passwort-hier-setzen"
 JWT_SECRET="ein-langes-zufaelliges-geheimnis-min-32-zeichen"
 ```
 - **APIFY_TOKEN**: dein persönlicher Apify-Token (apify.com → Settings → Integrations → API token).

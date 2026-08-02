@@ -172,8 +172,9 @@ def scrape(search_url: str, limit: int | None = None, tokens=None) -> tuple[list
             with httpx.Client(timeout=900) as client:
                 r = client.post(url, json=payload)
         except Exception as e:
-            errors.append(f"{label}: Netzwerkfehler ({e})")
-            logger.warning("Apify-Konto '%s' Netzwerkfehler: %s", label, e)
+            safe = str(e).replace(token, "***")
+            errors.append(f"{label}: Netzwerkfehler ({safe})")
+            logger.warning("Apify-Konto '%s' Netzwerkfehler: %s", label, safe)
             continue
         if r.status_code == 402:
             errors.append(f"{label}: Guthaben aufgebraucht (402)")
