@@ -190,3 +190,19 @@ Auto bleibt pixelgenau erhalten. Innen-/Detailfotos bleiben unangetastet.
 - FIX ai_clean.py: EAST bringt die Pipeline NIE mehr zum Absturz. `_get_net()` + `detect_text_boxes()` fangen Lade-/Inferenzfehler ab, geben [] zurück und deaktivieren EAST für den Lauf (PP-OCR bleibt aktiv). `ensure_east_model()` validiert den Download (>1 MB, sonst verwerfen). EAST_MODEL_URL auf funktionierenden Nicht-LFS-Mirror (ZER-0-NE-Repo, per Range-Check als echte Binärdatei bestätigt) umgestellt.
 - Verifiziert vom testing_agent (iter 12, 100%) unter absichtlich defektem EAST-Modell: Neubearbeitung läuft durch, Auto behält Bild, kein Crash, 0 bildlose Autos, Katalog ok.
 - Hinweis: Produktion neu deployen, damit der Fix live ist (dort lädt der Pod das Modell dann korrekt bzw. degradiert sicher).
+
+## 2026-06 (Fork) — Finale Release-Verifikation vor GitHub-Push
+Alle Selbsttests + testing_agent (iter 14) grün. Kein GitHub-Push durch Agent (Nutzer: „Save to GitHub").
+
+**Clean-Deploy-Simulation**
+- DB-Restore aus `db_backup/mrautohaus_db.archive.gz` in Scratch-DB `clean_verify`: 102 Autos, 2 Verkäufer (Karimpour Autohandel + Autozentrum Bestwig), 6 Meta, 40 Logs, 0 apify_keys (Secrets bewusst nicht im Backup). Scratch-DB nach Prüfung gelöscht. (Der frühere `KeyError: 'MONGO_URL'` lag am fehlenden Env-Load → jetzt via `set -a; source backend/.env`.)
+- Modell-URLs geprüft (HEAD, kein Volldownload): LaMa (HF Carve), EAST (ZER-0-NE), ISNet (rembg release), MobileNetV2 (onnx/models) → alle HTTP 200. `download_models.py` lädt im leeren Clone. Gitignored: east.pb, lama_fp32.onnx, isnet-general-use.onnx. Getrackt: 9 kleine Assets (u2netp, ppocr_det/rec, mobilenetv2, mr_logo/plate, cascade, keys).
+- docker-compose.yml (mongo/backend/frontend/db-restore-init-Profil), Dockerfiles, nginx.conf (SPA `try_files … /index.html` für `/admin`) inhaltlich validiert. Docker-Runtime im Preview-Container NICHT vorhanden → echter Build/Start nur auf dem Ubuntu-Server möglich (Blocker ehrlich dokumentiert, kein Codefehler).
+
+**Funktionstests**
+- Auth (curl): Falsch-PW→401, Korrekt→JWT (147 B), `/api/admin/sellers` ohne Token 401 / mit Token 200, `/api/cars` 200, `/api/makes` sortiert.
+- testing_agent iter 14 (frontend): 6/6 Szenarien PASS. Iter-13-HIGH-Bug behoben — Falsch-PW zeigt jetzt `[data-testid=admin-login-error]` „Falsches Passwort." ohne Reload. Beide Verkäufer sichtbar, Tabs ohne Auth-Fehler, Logout ok, Public-Home + Markenfilter ok, `/api/media`-Bilder HTTP 200. React-`<span> in <option>`-Warning weg.
+- Bildpipeline: 38 Bilder / 19 Fahrzeuge durch die echte Pipeline (isolierter Temp-Ordner, Live-Katalog unberührt). 0 blockiert, 0 Fehler. Visuell: Gebäudeschilder (AUTOZENTRUM BESTWIG / WERKSTATT 2) via LaMa sauber entfernt, Händler-Kennzeichen → MR-Kennzeichen, MR-Logo oben rechts, Fahrzeug + Innenraum unbeschädigt (GTI-Front intakt = früherer Schaden-Bug bestätigt behoben), Karimpour Gold-Logo + www-URL entfernt. Grenze: AVIA-Totem bleibt, minimale rote Kennzeichen-Restspur möglich.
+- Echter Apify-Import (limit=1, Karimpour): status=success, 14,2 s, 1 aktualisiert, 0 entfernt; cars bleibt 103 (kein Verlust); Test-Import löscht nie (server.py Z. 262 `if limit is None`).
+
+**Offene Empfehlungen (nicht blockierend):** Rate-Limit/Brute-Force an POST /api/admin/login; App.js in Module splitten; Fahrzeugkarten als echte `<Link>` (SEO/Barrierefreiheit).

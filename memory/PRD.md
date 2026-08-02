@@ -1,5 +1,16 @@
 # MR Autohaus Germany — Auto-Import & Admin-Portal
 
+## Stand 2026-06 (Fork) — FINALE RELEASE-VERIFIKATION durchgeführt
+Vor dem GitHub-Push wurde die Standalone-/Release-Version verifiziert (Details in CHANGELOG.md):
+- ✅ DB-Restore in saubere Test-DB `clean_verify`: 102 Autos, 2 Verkäufer (Karimpour + Bestwig), 6 Meta, 40 Logs, **0 apify_keys** (keine Secrets im Backup).
+- ✅ Modell-Download-URLs (LaMa/EAST/ISNet/MobileNet) alle HTTP 200 erreichbar → `download_models.py` funktioniert im leeren Clone. 3 große Modelle gitignored, 9 kleine Assets getrackt.
+- ✅ docker-compose.yml + Dockerfiles + nginx.conf (SPA-Fallback `/admin`) validiert. **Docker-Runtime im Preview-Container NICHT installiert → voller `docker compose`-Build muss auf dem Ubuntu-Server erfolgen (dokumentiert in INSTALL.md).**
+- ✅ Auth (curl + testing_agent iter 14): Falsch-PW→401 mit sichtbarer Fehlermeldung (iter-13-Bug behoben), Korrekt→Token, `/api/admin/*` & `/api/sync*` ohne Token 401 / mit Token 200, Public offen.
+- ✅ Bildpipeline-Qualität: 38 repräsentative Bilder aus 19 Fahrzeugen (Front/Heck/Innen, div. Perspektiven) verarbeitet — 0 blockiert, 0 Fehler. Visuell verifiziert: AUTOZENTRUM-BESTWIG-Gebäudeschild + WERKSTATT-Text sauber via LaMa entfernt, Händler-Kennzeichen durch MR-Kennzeichen ersetzt, MR-Logo oben rechts, **Fahrzeug/Innenraum unbeschädigt (GTI-Front-Bug behoben)**, Karimpour-Gold-Logo+URL entfernt. Grenze: AVIA-Totem (Fremdmarke) bleibt, gelegentlich minimale rote Kennzeichen-Restspur.
+- ✅ Echter Apify-Test-Import (limit=1, Karimpour): success in 14,2 s, kein Datenverlust (103 Autos konstant), Auto auf pipeline_version=11 neu bearbeitet.
+- ⚠️ Empfehlungen vor Public-GitHub (nicht blockierend): Brute-Force-/Rate-Limit an `/api/admin/login`; App.js (1052 Zeilen) in Module aufteilen.
+- **GitHub-Push:** vom Agent NICHT durchgeführt — Nutzer über „Save to GitHub" ausführen.
+
 ## Stand 2026-07-31
 - ✅ Marken-Filter (öffentlich): Dropdown „Alle Marken" auf der Fahrzeugseite. Backend `GET /api/makes` + `GET /api/cars?make=`; Marke aus Titel abgeleitet (`apify_scraper.extract_make`, z. B. Volkswagen->VW, Mercedes-Benz->Mercedes), 102 Bestandsautos migriert.
 - ✅ Admin-Login (einfacher Passwortschutz, `ADMIN_PASSWORD`, JWT) — backend-erzwungen für alle `/api/admin/*` + `/api/sync*`. Frontend-Gate + Logout. (getestet iter 13)
