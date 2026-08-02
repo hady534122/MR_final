@@ -128,7 +128,7 @@ webpackConfig.devServer = (devServerConfig) => {
   return devServerConfig;
 };
 
-// (Emergent-spezifisches „visual-edits"-Dev-Tool entfernt — für Standalone-Betrieb nicht nötig.)
+// (Optionales Dev-Editor-Tool entfernt — für den Standalone-Betrieb nicht nötig.)
 
 const configureDevServer = webpackConfig.devServer;
 webpackConfig.devServer = (devServerConfig) =>
