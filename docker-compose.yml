@@ -16,7 +16,7 @@ services:
       MONGO_URL: "mongodb://mongo:27017"
       DB_NAME: "${DB_NAME:-test_database}"
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
-      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-mrautohaus2026}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-CHANGE_ME_SET_ADMIN_PASSWORD_IN_ENV}"
       JWT_SECRET: "${JWT_SECRET:-bitte-langes-zufaelliges-geheimnis-setzen}"
       APIFY_TOKEN: "${APIFY_TOKEN:-}"
       APIFY_ACTOR: "${APIFY_ACTOR:-3x1t~mobile-de-scraper-ppr}"

@@ -50,7 +50,7 @@ MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "11"))
 
 # ---- Admin-Passwortschutz (einfacher Login, ein Admin-Passwort) ----
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "mrautohaus2026")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "CHANGE_ME_SET_ADMIN_PASSWORD_IN_ENV")
 JWT_SECRET = os.environ.get("JWT_SECRET", "bitte-in-.env-ein-langes-zufaelliges-JWT_SECRET-setzen")
 JWT_ALG = "HS256"
 
