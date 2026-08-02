@@ -71,6 +71,26 @@ Browser ──► React-Frontend (Port 3000)
 
 ---
 
+## 3a. Eigenständige Version (Produktivserver) — WICHTIG
+
+Dieses Repository **IST** exakt der Code, der die Review/Preview erzeugt — es gibt KEINE
+vereinfachte Parallelversion. Was nach einem frischen `git clone` „fehlt", sind ausschließlich:
+
+1. **Daten (Verkäufer + Fahrzeuge)** — liegen in der **MongoDB**, nicht im Code.
+   → aus `db_backup/` wiederherstellen (siehe Abschnitt 7). Dort sind **beide Verkäufer** enthalten.
+2. **Die `.env`-Dateien** — sind git-ignoriert (Secrets). → selbst anlegen (Abschnitt 5).
+3. **Die großen KI-Modelle** (`lama_fp32.onnx` ~199 MB, `east.pb` ~96 MB, `isnet` ~171 MB) —
+   zu groß für Git, werden automatisch von öffentlichen URLs geladen (oder vorab per
+   `python download_models.py`). Die kleineren Modelle (u²-Net, PP-OCR, MobileNet, MR-Logo)
+   sind im Git enthalten.
+
+**Keine Emergent-Abhängigkeiten:** `requirements.txt` enthält kein `emergentintegrations` und
+keine proprietären Pakete mehr. Die App installiert sich mit reinem
+`python -m venv venv && pip install -r requirements.txt` auf jedem normalen Linux-Server.
+`numpy` ist bewusst auf `1.26.4` gepinnt (numpy 2.x bricht `opencv-python-headless`).
+
+---
+
 ## 4. Voraussetzungen
 
 - **Python 3.11+**
@@ -126,8 +146,9 @@ cd backend
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 python -m playwright install chromium          # nur nötig für Verkäufer-URL-Auflösung
+python download_models.py                       # lädt große Modelle vorab (LaMa/EAST) — empfohlen
 uvicorn server:app --host 0.0.0.0 --port 8001 --reload
-#  → erster Start lädt die KI-Modelle (~300 MB) im Hintergrund herunter
+#  → falls download_models übersprungen: Modelle werden beim 1. Verarbeiten automatisch geladen
 
 # 3) Frontend (neues Terminal)
 cd frontend

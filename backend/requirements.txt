@@ -21,11 +21,10 @@ mypy>=1.8.0
 python-jose>=3.3.0
 requests>=2.31.0
 pandas>=2.2.0
-numpy>=1.26.0
+numpy==1.26.4
 python-multipart>=0.0.9
 jq>=1.6.0
 typer>=0.9.0
-emergentintegrations==0.2.0
 playwright==1.61.0
 playwright-stealth==2.0.3
 pyvirtualdisplay==3.0
@@ -35,7 +34,6 @@ apscheduler==3.11.3
 pillow==12.3.0
 httpx==0.28.1
 opencv-python-headless==4.10.0.84
-numpy>=1.26.0
 onnxruntime==1.27.0
 pyclipper==1.4.0
 shapely==2.1.2

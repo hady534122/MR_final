@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-07-31 — Eigenständige/produktionsfähige Version (keine Emergent-Abhängigkeiten)
+- `backend/requirements.txt`: `emergentintegrations==0.2.0` entfernt (war nirgends importiert, blockierte Standard-pip-Install). `numpy` auf `==1.26.4` gepinnt (numpy 2.x bricht opencv-python-headless). Duplikat entfernt.
+- `frontend`: `@emergentbase/visual-edits` (dev-only) via `yarn remove` entfernt — Build kompiliert weiterhin (craco lädt es in try/catch, no-op wenn fehlend). Keine proprietären Pakete mehr.
+- Neu: `backend/download_models.py` — lädt die großen Modelle (LaMa ~199MB, EAST ~96MB, ISNet ~171MB) vorab von öffentlichen URLs (GitHub/HuggingFace/rembg). Kleine Modelle liegen im Git.
+- README erweitert (Abschnitt „3a. Eigenständige Version"): Repo IST der Review-Code; Verkäufer/Autos kommen aus `db_backup/` (DB-Daten, nicht Code); .env selbst anlegen; Modelle auto-download.
+- Verifiziert: backend healthy, alle Module importieren, Frontend kompiliert & rendert (Marken-Filter sichtbar). Installierbar mit reinem `python -m venv venv && pip install -r requirements.txt`.
+
+
 ## 2026-07-31 — Kennzeichen-Entfernung: Diagnose + robuster + Debug-Logs
 - Diagnose: Für Seyrek (remove_bg_text=True) entfernt NUR `wipe_plate_ad` (OCR→LaMa) das Kennzeichen; der EU-Streifen-Pfad (`_detect_plates`/`_overlay_mr_plate`) im else-Zweig greift bei roten Händler-Werbeschildern (ohne blauen EU-Streifen) nicht. `_detect_plate_yolo` existiert nicht.
 - Preview verifiziert: 4/4 echte Front-Bilder (GLC/A250/Touran/Polo) → Kennzeichen entfernt, Auto unbeschädigt.
