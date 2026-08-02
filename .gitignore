@@ -88,6 +88,9 @@ backend/assets/isnet-general-use.onnx
 .env
 .env.*
 *.env
+# ...aber die Beispiel-Vorlagen MUESSEN im Repo bleiben (zum Konfigurieren):
+!.env.example
+!**/.env.example
 credentials.json
 *.key
 .credentials
