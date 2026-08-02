@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+.env
+tests/
+.pytest_cache/
+# Grosse Modelle werden zur Laufzeit geladen (nicht ins Image kopieren)
+assets/lama_fp32.onnx
+assets/east.pb
+assets/isnet-general-use.onnx

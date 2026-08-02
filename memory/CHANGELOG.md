@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-07-31 — Release-Version (Clean-Install getestet, 100% Emergent-frei)
+- Frontend `public/index.html` bereinigt: externes `assets.emergent.sh/emergent-main.js` UND kompletter PostHog-Tracking-Block entfernt; Titel/Meta auf „MR Autohaus Germany" (lang=de).
+- Tote Dateien `frontend/src/constants/testIds/*` gelöscht (nirgends importiert, enthielten „emergent"-Strings). craco visual-edits-Block entfernt.
+- requirements.txt weiter entschlackt: `jq` (bricht C-Build auf frischem Ubuntu), `boto3`, `requests-oauthlib`, `passlib`, `python-jose`, `pandas`, `typer` entfernt (alle nicht importiert). 32 Zeilen, reines PyPI.
+- Neue Release-Artefakte: `backend/.env.example`, `frontend/.env.example`, `.env.example` (root/compose), `backend/Dockerfile` + `docker-entrypoint.sh` + `.dockerignore`, `frontend/Dockerfile` + `nginx.conf` (SPA-Fallback + /api-Proxy) + `.dockerignore`, `docker-compose.yml` (mongo+backend+frontend + einmaliger db-restore), `INSTALL.md`.
+- CLEAN-INSTALL VERIFIZIERT: frisches venv `pip install -r requirements.txt` → EXIT 0 (kein Emergent-Index, kein jq-Fehler); alle Backend-Module importieren im sauberen venv; `yarn build` → EXIT 0; Build-Output enthält NULL emergent/posthog-Referenzen; Preview weiterhin voll funktionsfähig.
+- Verbleibende „emergent"-Strings nur in internen Notizen (`memory/`, `test_reports/`), Doku (README/INSTALL) und `.gitconfig` (Commit-Autor) — KEINE Pakete/Imports/Runtime-Configs.
+
+
 ## 2026-07-31 — Eigenständige/produktionsfähige Version (keine Emergent-Abhängigkeiten)
 - `backend/requirements.txt`: `emergentintegrations==0.2.0` entfernt (war nirgends importiert, blockierte Standard-pip-Install). `numpy` auf `==1.26.4` gepinnt (numpy 2.x bricht opencv-python-headless). Duplikat entfernt.
 - `frontend`: `@emergentbase/visual-edits` (dev-only) via `yarn remove` entfernt — Build kompiliert weiterhin (craco lädt es in try/catch, no-op wenn fehlend). Keine proprietären Pakete mehr.
