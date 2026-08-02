@@ -1,7 +1,7 @@
 # INSTALL — MR Autohaus auf eigenem Ubuntu-Server
 
 Zwei Wege: **A) Docker (empfohlen, quasi 1 Befehl)** oder **B) manuell**.
-Beide ergeben exakt die Review-Version — keine Emergent-Abhaengigkeiten.
+Beide ergeben exakt dieselbe Version — keine Cloud-/Plattform-Abhaengigkeiten.
 
 ---
 

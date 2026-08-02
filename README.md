@@ -84,8 +84,8 @@ vereinfachte Parallelversion. Was nach einem frischen `git clone` „fehlt", sin
    `python download_models.py`). Die kleineren Modelle (u²-Net, PP-OCR, MobileNet, MR-Logo)
    sind im Git enthalten.
 
-**Keine Emergent-Abhängigkeiten:** `requirements.txt` enthält kein `emergentintegrations` und
-keine proprietären Pakete mehr. Die App installiert sich mit reinem
+**Keine Cloud-/Plattform-Abhängigkeiten:** `requirements.txt` enthält keine
+proprietären Pakete. Die App installiert sich mit reinem
 `python -m venv venv && pip install -r requirements.txt` auf jedem normalen Linux-Server.
 `numpy` ist bewusst auf `1.26.4` gepinnt (numpy 2.x bricht `opencv-python-headless`).
 

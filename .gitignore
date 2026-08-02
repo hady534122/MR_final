@@ -91,3 +91,20 @@ backend/assets/isnet-general-use.onnx
 credentials.json
 *.key
 .credentials
+
+# ==== Produktions-Repo sauber halten (nur Code + Installationsdateien) ====
+# Laufzeit-Fahrzeugbilder (werden nach DB-Restore per "Bilder neu bearbeiten" erzeugt)
+media/
+# Playwright-Browser-Binaries (per `playwright install chromium` erzeugt)
+.pw-browsers/
+# Plattform-/IDE-Dateien (nicht Teil des Produktionscodes)
+.emergent/
+.gitconfig
+# Interne Doku/Notizen & Testergebnisse
+memory/
+test_reports/
+test_result.md
+tests/
+# Caches
+.ruff_cache/
+.pytest_cache/
