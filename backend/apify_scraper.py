@@ -235,8 +235,7 @@ def extract_ka_user_id(url: str) -> str | None:
     m = re.search(r"/pro/([^/?#]+)", url)      # Store-Slug
     if m:
         return m.group(1)
-    m = re.search(r"/s-bestandsliste\.html.*?(\d{4,})", url)
-    return m.group(1) if m else None
+    return None
 
 
 def _parse_ka_price(s):
