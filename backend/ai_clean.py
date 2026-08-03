@@ -168,7 +168,7 @@ def scan_image(bgr, full_boxes=None):
     orange = cv2.inRange(hsv, np.array([5, 120, 120]), np.array([25, 255, 255]))
     orange_frac = float((orange > 0).mean())
     is_ad = orange_frac >= 0.35
-    block = is_ad or area >= 0.09 or (area >= 0.06 and n >= 25) or (footer and area >= 0.05 and len(thirds) == 3)
+    block = is_ad or area >= 0.12 or (area >= 0.08 and n >= 30) or (footer and area >= 0.06 and len(thirds) == 3)
     return {
         "block": block,
         "reason": ("Werbebild (mobile.de) erkannt" if is_ad else "Werbe-/Grafikbild erkannt") if block else None,

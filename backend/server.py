@@ -406,7 +406,8 @@ async def root():
 
 @api_router.get("/cars")
 async def get_cars(fuel: str | None = None, make: str | None = None, sort: str = "newest", seller_id: str | None = None):
-    query = {"active": True, "hidden": {"$ne": True}}
+    # Öffentlich nur Fahrzeuge MIT mindestens einem echten (nicht gesperrten) Bild zeigen.
+    query = {"active": True, "hidden": {"$ne": True}, "images.0": {"$exists": True}}
     if fuel:
         query["fuel"] = fuel
     if make:
@@ -429,7 +430,7 @@ async def get_cars(fuel: str | None = None, make: str | None = None, sort: str =
 @api_router.get("/makes")
 async def get_makes():
     """Verfügbare Marken (für den öffentlichen Marken-Filter), alphabetisch sortiert."""
-    makes = await db.cars.distinct("make", {"active": True, "hidden": {"$ne": True}})
+    makes = await db.cars.distinct("make", {"active": True, "hidden": {"$ne": True}, "images.0": {"$exists": True}})
     makes = sorted([m for m in makes if m])
     return {"makes": makes}
 
