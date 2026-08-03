@@ -656,7 +656,7 @@ function CarsPanel() {
 
 function SellersPanel({ status }) {
   const [sellers, setSellers] = useState([]);
-  const [form, setForm] = useState({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false });
+  const [form, setForm] = useState({ name: "", url: "", platform: "mobile_de", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const load = () => axios.get(`${API}/admin/sellers`).then((r) => setSellers(r.data.sellers));
@@ -667,7 +667,7 @@ function SellersPanel({ status }) {
     setBusy(true); setMsg("Verkäufer wird geprüft…");
     try {
       await axios.post(`${API}/admin/sellers`, { ...form, markup_percent: parseFloat(form.markup_percent), round_to: parseInt(form.round_to) });
-      setForm({ name: "", url: "", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false }); setMsg("Verkäufer hinzugefügt ✓"); load();
+      setForm({ name: "", url: "", platform: "mobile_de", markup_percent: 0, round_to: 100, replace_plate: true, remove_bg_text: false, studio_bg: false }); setMsg("Verkäufer hinzugefügt ✓"); load();
     } catch (e) { setMsg(e.response?.data?.detail || "Fehler beim Hinzufügen"); }
     setBusy(false);
   };
@@ -695,9 +695,15 @@ function SellersPanel({ status }) {
     <div className="fade-in" data-testid="admin-sellers-panel">
       <div className="spec-chip" style={{ padding: 20, marginBottom: 20 }}>
         <div className="font-head" style={{ fontSize: 18, fontWeight: 600, marginBottom: 10 }}>Neuen Verkäufer verbinden</div>
-        <div style={{ display: "grid", gridTemplateColumns: "1.2fr 2fr 0.8fr 0.8fr auto", gap: 10, alignItems: "end", flexWrap: "wrap" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.1fr 1.8fr 0.7fr 0.7fr auto", gap: 10, alignItems: "end", flexWrap: "wrap" }}>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Plattform</label>
+            <select data-testid="seller-platform" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} style={{ width: "100%" }}>
+              <option value="mobile_de">mobile.de</option>
+              <option value="kleinanzeigen">Kleinanzeigen</option>
+            </select>
+          </div>
           <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Name</label><input data-testid="seller-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ width: "100%" }} placeholder="Autohaus XY" /></div>
-          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>mobile.de Händler-URL</label><input data-testid="seller-url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} style={{ width: "100%" }} placeholder="https://home.mobile.de/NAME" /></div>
+          <div><label style={{ fontSize: 11, color: "var(--muted)" }}>{form.platform === "kleinanzeigen" ? "Kleinanzeigen Profil-/Store-URL" : "mobile.de Händler-URL"}</label><input data-testid="seller-url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} style={{ width: "100%" }} placeholder={form.platform === "kleinanzeigen" ? "https://www.kleinanzeigen.de/s-bestandsliste.html?userId=… oder /pro/NAME" : "https://home.mobile.de/NAME"} /></div>
           <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Aufschlag %</label><input data-testid="seller-markup" type="number" value={form.markup_percent} onChange={(e) => setForm({ ...form, markup_percent: e.target.value })} style={{ width: "100%" }} /></div>
           <div><label style={{ fontSize: 11, color: "var(--muted)" }}>Runden €</label><input type="number" value={form.round_to} onChange={(e) => setForm({ ...form, round_to: e.target.value })} style={{ width: "100%" }} /></div>
           <button className="btn-gold" data-testid="seller-add-btn" onClick={add} disabled={busy} style={{ padding: "10px 18px" }}>Hinzufügen</button>
@@ -716,7 +722,7 @@ function SellersPanel({ status }) {
           ⭐ Studio-Hintergrund: Auto automatisch freistellen &amp; auf sauberen Premium-Hintergrund setzen (entfernt ALLE fremden Logos; Innenraum-Fotos bleiben unangetastet)
         </label>
         <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
-          Tipp: Händler-Link (z. B. home.mobile.de/NAME), der Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder einfach die Verkäufer-Nummer funktionieren.
+          Tipp mobile.de: Händler-Link (home.mobile.de/NAME), Fahrzeug-Listen-Link (suchen.mobile.de …?sid=/customerId=) oder Verkäufer-Nummer. — Kleinanzeigen: Profil-URL mit „…userId=…" oder Store-URL „…/pro/NAME".
         </div>
       </div>
 
@@ -725,7 +731,7 @@ function SellersPanel({ status }) {
           <div key={s.id} className="spec-chip" data-testid={`seller-${s.id}`} style={{ padding: 16 }}>
             <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
               <div>
-                <div className="font-head" style={{ fontWeight: 700, fontSize: 16 }}>{s.name} <span style={{ color: "var(--muted)", fontSize: 12 }}>· {s.car_count} Fahrzeuge · sid {s.sid}</span></div>
+                <div className="font-head" style={{ fontWeight: 700, fontSize: 16 }}>{s.name} <span style={{ color: "var(--muted)", fontSize: 12 }}>· {s.car_count} Fahrzeuge · <span style={{ color: s.platform === "kleinanzeigen" ? "#4a9eff" : "var(--gold-bright)" }}>{s.platform === "kleinanzeigen" ? "Kleinanzeigen" : "mobile.de"}</span> · id {s.sid}</span></div>
                 <div style={{ color: "var(--muted)", fontSize: 12 }}>{s.input_url}</div>
                 {s.last_sync && <div style={{ fontSize: 12, color: s.last_sync.status === "success" ? "#5bd18a" : "#e05f5f" }}>Letzter Import: {s.last_sync.status} · {s.last_sync.added ?? 0} neu, {s.last_sync.removed ?? 0} entfernt</div>}
               </div>

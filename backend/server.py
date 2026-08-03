@@ -47,7 +47,7 @@ _sync_lock = asyncio.Lock()
 _cancel = asyncio.Event()  # manuelles Abbrechen von Import/Neubearbeitung
 MAX_IMAGES = int(os.environ.get("MAX_IMAGES_PER_CAR", "40"))
 # Bei Änderung der KI-Bildpipeline erhöhen -> erzwingt Neuverarbeitung beim nächsten Import
-PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "11"))
+PIPELINE_VERSION = int(os.environ.get("PIPELINE_VERSION", "12"))
 
 # ---- Admin-Passwortschutz (einfacher Login, ein Admin-Passwort) ----
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "CHANGE_ME_SET_ADMIN_PASSWORD_IN_ENV")
@@ -178,10 +178,14 @@ async def run_seller_sync(seller: dict, limit=None, trigger="manual"):
     plates_total = blocked_total = added = updated = removed = 0
     try:
         loop = asyncio.get_event_loop()
-        search_url = sid_resolver.build_search_url(seller["sid"])
         keys = await db.apify_keys.find({}).sort("order", 1).to_list(50)
         tokens = [{"label": k.get("label", "?"), "token": k["token"]} for k in keys if k.get("token")]
-        cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit, tokens)
+        if seller.get("platform") == "kleinanzeigen":
+            profile_urls = seller.get("profile_urls") or ([seller["input_url"]] if seller.get("input_url") else [])
+            cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape_kleinanzeigen, profile_urls, limit, tokens)
+        else:
+            search_url = sid_resolver.build_search_url(seller["sid"])
+            cars, dealer = await loop.run_in_executor(_quick_executor, scraper_mod.scrape, search_url, limit, tokens)
         ev("info", f"{len(cars)} Fahrzeuge von Apify erhalten")
 
         current_ids = set()
@@ -467,6 +471,7 @@ async def admin_me(request: Request):
 class SellerIn(BaseModel):
     name: str
     url: str
+    platform: str = "mobile_de"
     markup_percent: float = 0.0
     round_to: int = 100
     replace_plate: bool = True
@@ -495,18 +500,27 @@ async def list_sellers():
 @api_router.post("/admin/sellers")
 async def add_seller(payload: SellerIn):
     loop = asyncio.get_event_loop()
-    sid = await loop.run_in_executor(_quick_executor, sid_resolver.resolve_sid, payload.url)
-    if not sid:
-        raise HTTPException(400, "Verkäufer-ID (sid) konnte aus der URL nicht ermittelt werden. Bitte mobile.de-Händler-URL prüfen.")
-    seller = {
+    platform = payload.platform if payload.platform in ("mobile_de", "kleinanzeigen") else "mobile_de"
+    base = {
         "id": str(uuid.uuid4())[:8], "name": payload.name, "input_url": payload.url,
-        "sid": sid, "search_url": sid_resolver.build_search_url(sid),
+        "platform": platform,
         "markup_percent": payload.markup_percent, "round_to": payload.round_to,
         "replace_plate": payload.replace_plate,
         "remove_bg_text": payload.remove_bg_text,
         "studio_bg": payload.studio_bg,
         "active": True, "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    if platform == "kleinanzeigen":
+        user_id = scraper_mod.extract_ka_user_id(payload.url)
+        if not user_id:
+            raise HTTPException(400, "Kleinanzeigen-userId konnte aus der URL nicht ermittelt werden. "
+                                     "Bitte eine Profil-URL mit '...userId=...' oder eine '/pro/...'-Store-URL verwenden.")
+        seller = {**base, "sid": str(user_id), "profile_urls": [payload.url], "search_url": None}
+    else:
+        sid = await loop.run_in_executor(_quick_executor, sid_resolver.resolve_sid, payload.url)
+        if not sid:
+            raise HTTPException(400, "Verkäufer-ID (sid) konnte aus der URL nicht ermittelt werden. Bitte mobile.de-Händler-URL prüfen.")
+        seller = {**base, "sid": sid, "search_url": sid_resolver.build_search_url(sid)}
     await db.sellers.insert_one(dict(seller))
     seller.pop("_id", None)
     return seller

@@ -62,12 +62,20 @@ Browser ──► React-Frontend (Port 3000)
 
 | Integration | Zweck | Konfiguration |
 |---|---|---|
-| **Apify** | mobile.de-Händlerangebote scrapen | Token im Admin (Collection `apify_keys`) ODER `backend/.env` → `APIFY_TOKEN`. Actor: `3x1t~mobile-de-scraper-ppr` |
+| **Apify (mobile.de)** | mobile.de-Händlerangebote scrapen | Token im Admin (Collection `apify_keys`) ODER `backend/.env` → `APIFY_TOKEN`. Actor: `3x1t~mobile-de-scraper-ppr` |
+| **Apify (Kleinanzeigen)** | kleinanzeigen.de Verkäufer-/Store-Profile scrapen | Gleiche Apify-Tokens. Actor: `beatanalytics~kleinanzeigen-seller-scraper` (`KLEINANZEIGEN_ACTOR`). Beim Verkäufer-Anlegen Plattform „Kleinanzeigen" wählen + Profil-URL mit `userId=…` oder Store-URL `/pro/NAME` |
 | **MongoDB** | Datenspeicher | `backend/.env` → `MONGO_URL`, `DB_NAME` |
 | **Lokale ONNX-KI** | Bildbereinigung, komplett on-device | Modelle in `backend/assets/`; große Modelle (EAST ~96 MB, LaMa ~199 MB) werden beim ersten Start automatisch heruntergeladen |
+| **Optional: GPU/Torch** | Beschleunigung + YOLO-Kennzeichen | Nur Server mit NVIDIA-GPU: `requirements-gpu.txt` (onnxruntime-gpu, optional ultralytics) + `YOLO_PLATE_MODEL`. Ohne GPU läuft alles per CPU/ONNX weiter |
 | **SMTP (optional)** | E-Mail nach jedem Import | Im Admin → E-Mail konfigurierbar |
 
 > Es werden KEINE kostenpflichtigen Cloud-Bild-APIs verwendet. Alle Bild-KI läuft lokal.
+>
+> **Bildbereinigung (inhaltsbasiert):** Entfernt automatisch Kennzeichen, Händlerlogos,
+> Fußmatten-Logos/-Texte, Werbung, Telefonnummern, QR-Codes, Wasserzeichen und Schriftzüge
+> per Multi-Scale-OCR + LaMa-Inpainting. Das Fahrzeug (Karosserie, Sitze, Armaturen, Lenkrad,
+> Konsole, Türen, Teppich, Bedienelemente, Modell-Schriftzüge) bleibt unverändert. Findet ein
+> Bild im ersten Durchlauf nichts, laufen automatisch Fallback-/Multi-Scale-Durchläufe.
 
 ---
 

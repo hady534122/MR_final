@@ -1,0 +1,16 @@
+# ==== OPTIONALER GPU/Torch-Pfad (nur auf einem Server MIT NVIDIA-GPU + CUDA) ====
+# Standard ist die reine CPU/ONNX-Pipeline aus requirements.txt (laeuft ueberall).
+# Fuer GPU-Beschleunigung ZUSAETZLICH nach requirements.txt installieren:
+#
+#   pip install -r requirements.txt
+#   pip uninstall -y onnxruntime
+#   pip install -r requirements-gpu.txt
+#
+# Danach nutzen LaMa/PP-OCR automatisch den CUDAExecutionProvider.
+# Die optionale YOLO-Kennzeichenerkennung wird nur aktiv, wenn ENV YOLO_PLATE_MODEL
+# auf ein .pt-Modell zeigt (siehe backend/.env.example).
+
+onnxruntime-gpu==1.19.2
+
+# Optional fuer YOLO-Kennzeichenerkennung (zieht torch nach; ~2-3 GB):
+ultralytics==8.3.0

@@ -413,28 +413,32 @@ def process_image(image_bytes: bytes, out_name: str, scan: bool = True,
                 "text_area": scan_res["text_area"], "text_boxes": scan_res["text_boxes"]}
 
     if remove_bg_text:
-        # Gezielte Entfernung der FREMD-Händlermarken (z. B. „AB", „AUTOZENTRUM",
-        # „BESTWIG"): lesbarer Händlertext (OCR) + stilisiertes rotes 3D-Logo im
-        # Hintergrund. Auto wird per Maske geschützt, neutraler Hintergrund
-        # (AVIA/Gebäude/Himmel) bleibt erhalten (Wunsch: nur Händler-Branding weg).
-        import logo_clean
-        bg_removed = 0
+        # ROBUSTE, inhaltsbasierte Bereinigung (Phase 2): Kennzeichen, Händlerlogos,
+        # Fußmatten-Logos/-Texte, Werbung, Telefonnummern, QR-Codes, Wasserzeichen,
+        # Schriftzüge — Multi-Scale-OCR + QR + (optional GPU-YOLO) -> eine Maske -> LaMa.
+        # Fahrzeug bleibt unverändert. Fällt bei Fehler auf die alte Logik zurück.
+        import smart_clean
         try:
-            bgr, _dealer = logo_clean.remove_dealer_signage(bgr)
-            bg_removed = len(_dealer)
+            bgr, _rep = smart_clean.clean(bgr, ctx=out_name, protect_plate_keep=not replace_plate)
+            n_text = _rep.get("text", 0)
+            bg_removed = _rep.get("removed", 0)
+            if _rep.get("plates", 0) or any(d.get("why") in ("plate", "plate-detect") for d in _rep.get("details", [])):
+                plate_replaced = True
         except Exception:
-            logger.exception("Händler-Logo-Entfernung fehlgeschlagen")
-        if replace_plate:
-            # NUR die sichere, eng begrenzte Kennzeichen-Werbetext-Entfernung (OCR + harte
-            # Caps). remove_plate_text wurde hier entfernt (konnte die Front beschädigen).
+            logger.exception("smart_clean fehlgeschlagen -> Fallback (logo_clean)")
+            import logo_clean
             try:
-                bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
-                if _plate_removed:
-                    plate_replaced = True
-                logger.info("PLATE-Pfad (%s): wipe_plate_ad entfernt=%s -> plate_replaced=%s",
-                            out_name, _plate_removed, plate_replaced)
+                bgr, _dealer = logo_clean.remove_dealer_signage(bgr)
+                bg_removed = len(_dealer)
             except Exception:
-                logger.exception("Kennzeichen-Bereinigung fehlgeschlagen")
+                logger.exception("Händler-Logo-Entfernung fehlgeschlagen")
+            if replace_plate:
+                try:
+                    bgr, _plate_removed = logo_clean.wipe_plate_ad(bgr)
+                    if _plate_removed:
+                        plate_replaced = True
+                except Exception:
+                    logger.exception("Kennzeichen-Bereinigung fehlgeschlagen")
         cleaned = bgr
     else:
         # Bestehende Studio-Pipeline (z. B. Karimpour) — unverändert.
