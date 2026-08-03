@@ -450,14 +450,52 @@ async def get_dealer():
 
 
 # ---------------- Admin-Login (einfacher Passwortschutz) ----------------
+# Brute-Force-Schutz: per-IP In-Memory-Zähler (Single-Instance). 10 Fehlversuche -> 15 Min Sperre.
+import time as _time
+_LOGIN_FAILS: dict = {}
+_LOGIN_MAX = int(os.environ.get("LOGIN_MAX_ATTEMPTS", "10"))
+_LOGIN_LOCK = int(os.environ.get("LOGIN_LOCKOUT_SECONDS", "900"))
+
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+def _login_check(ip: str):
+    rec = _LOGIN_FAILS.get(ip)
+    if rec and rec["count"] >= _LOGIN_MAX and (_time.time() - rec["ts"]) < _LOGIN_LOCK:
+        wait = int(_LOGIN_LOCK - (_time.time() - rec["ts"]))
+        raise HTTPException(status_code=429, detail=f"Zu viele Fehlversuche. Bitte in {wait//60 + 1} Min erneut versuchen.")
+
+
+def _login_fail(ip: str):
+    rec = _LOGIN_FAILS.get(ip)
+    if not rec or (_time.time() - rec["ts"]) >= _LOGIN_LOCK:
+        _LOGIN_FAILS[ip] = {"count": 1, "ts": _time.time()}
+    else:
+        rec["count"] += 1
+        rec["ts"] = _time.time()
+
+
+def _login_reset(ip: str):
+    _LOGIN_FAILS.pop(ip, None)
+
+
 class AdminLogin(BaseModel):
     password: str
 
 
 @api_router.post("/admin/login")
-async def admin_login(payload: AdminLogin):
+async def admin_login(payload: AdminLogin, request: Request):
+    ip = _client_ip(request)
+    _login_check(ip)
     if not secrets.compare_digest((payload.password or "").strip(), ADMIN_PASSWORD):
+        _login_fail(ip)
         raise HTTPException(status_code=401, detail="Falsches Passwort")
+    _login_reset(ip)
     return {"token": _make_admin_token()}
 
 
@@ -575,9 +613,11 @@ async def admin_cars(seller_id: str | None = None):
         e["media_public"] = [{"idx": i, "url": _media_v(m), "blocked": m.get("blocked", False),
                               "auto": m.get("auto", False), "reason": m.get("reason"),
                               "source": m.get("source")} for i, m in enumerate(c.get("media") or [])]
+        e["no_photos"] = not any((not m.get("blocked")) and m.get("path") for m in (c.get("media") or []))
         out.append(e)
     out.sort(key=lambda x: x.get("first_seen") or "", reverse=True)
-    return {"count": len(out), "cars": out}
+    no_photos_count = sum(1 for x in out if x.get("no_photos"))
+    return {"count": len(out), "cars": out, "no_photos_count": no_photos_count}
 
 
 @api_router.patch("/admin/cars/{ad_id}")
@@ -947,9 +987,22 @@ async def admin_guard(request: Request, call_next):
     return await call_next(request)
 
 
-app.add_middleware(CORSMiddleware, allow_credentials=True,
-                   allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+# CORS: bei Wildcard "*" KEINE credentials (Browser-/Sicherheitsvorgabe). Für Cookie-Auth
+# eine explizite Origin-Liste via CORS_ORIGINS setzen.
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_credentials=("*" not in _cors_origins),
+                   allow_origins=_cors_origins,
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return resp
 
 scheduler = AsyncIOScheduler(timezone="Europe/Berlin")
 

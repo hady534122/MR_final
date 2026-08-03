@@ -66,13 +66,60 @@ def _circular_logo(size: int) -> Image.Image:
     return logo
 
 
+import ipaddress as _ipaddress
+import socket as _socket
+from urllib.parse import urlparse as _urlparse
+
+# SSRF-Schutz: optionale Host-Allowlist (Env, kommagetrennt). Leer = alle ÖFFENTLICHEN Hosts erlaubt,
+# private/loopback/link-local/reserved IPs werden immer blockiert.
+_IMG_ALLOW = [h.strip().lower() for h in os.environ.get("IMAGE_HOST_ALLOWLIST", "").split(",") if h.strip()]
+
+
+def _host_is_public(host: str) -> bool:
+    try:
+        infos = _socket.getaddrinfo(host, None)
+    except Exception:
+        return False
+    for info in infos:
+        try:
+            ip = _ipaddress.ip_address(info[4][0])
+        except Exception:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False
+    return True
+
+
+def _url_allowed(url: str) -> bool:
+    try:
+        p = _urlparse(url)
+    except Exception:
+        return False
+    if p.scheme not in ("http", "https") or not p.hostname:
+        return False
+    host = p.hostname.lower()
+    if _IMG_ALLOW and not any(host == a or host.endswith("." + a) for a in _IMG_ALLOW):
+        return False
+    return _host_is_public(host)
+
+
 def download_image(url: str, timeout: int = 25) -> bytes | None:
     # Mehrere Versuche: verhindert, dass ein Auto bei kurzzeitigem Netzfehler ohne Bild bleibt.
+    # Redirects werden manuell (max. 4) verfolgt und JEDE Ziel-URL gegen den SSRF-Schutz geprüft.
     for attempt in range(3):
         try:
-            r = httpx.get(url, headers=_HEADERS, timeout=timeout, follow_redirects=True)
-            if r.status_code == 200 and r.content:
-                return r.content
+            cur = url
+            for _hop in range(4):
+                if not _url_allowed(cur):
+                    logger.warning("Bild-URL abgelehnt (SSRF-Schutz): %s", _urlparse(cur).hostname)
+                    return None
+                r = httpx.get(cur, headers=_HEADERS, timeout=timeout, follow_redirects=False)
+                if r.is_redirect and r.headers.get("location"):
+                    cur = str(r.url.join(r.headers["location"]))
+                    continue
+                if r.status_code == 200 and r.content:
+                    return r.content
+                break
         except Exception:
             pass
         time.sleep(0.8 * (attempt + 1))
