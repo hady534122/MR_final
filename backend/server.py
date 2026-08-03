@@ -970,10 +970,15 @@ async def startup():
             "id": str(uuid.uuid4())[:8], "name": DEFAULT_SELLER["name"],
             "input_url": DEFAULT_SELLER["input_url"], "sid": DEFAULT_SELLER["sid"],
             "search_url": sid_resolver.build_search_url(DEFAULT_SELLER["sid"]),
+            "platform": "mobile_de",
             "markup_percent": 0.0, "round_to": 100, "active": True,
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
         logger.info("Standard-Verkäufer angelegt")
+    # Migration: Bestands-Verkäufer ohne 'platform' auf mobile_de setzen (idempotent)
+    _mig = await db.sellers.update_many({"platform": {"$exists": False}}, {"$set": {"platform": "mobile_de"}})
+    if _mig.modified_count:
+        logger.info("Migration: %d Verkäufer auf platform=mobile_de gesetzt", _mig.modified_count)
     sched = await get_schedule()
     scheduler.start()
     apply_schedule(sched.get("hours", DEFAULT_SCHEDULE["hours"]), sched.get("minute", 0))

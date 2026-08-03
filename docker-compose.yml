@@ -20,8 +20,12 @@ services:
       JWT_SECRET: "${JWT_SECRET:-bitte-langes-zufaelliges-geheimnis-setzen}"
       APIFY_TOKEN: "${APIFY_TOKEN:-}"
       APIFY_ACTOR: "${APIFY_ACTOR:-3x1t~mobile-de-scraper-ppr}"
+      KLEINANZEIGEN_ACTOR: "${KLEINANZEIGEN_ACTOR:-beatanalytics~kleinanzeigen-seller-scraper}"
       APIFY_MAX_ITEMS: "${APIFY_MAX_ITEMS:-500}"
       MAX_IMAGES_PER_CAR: "${MAX_IMAGES_PER_CAR:-40}"
+      # Optionaler GPU/Torch-Pfad (nur Server mit GPU) — siehe requirements-gpu.txt:
+      # YOLO_PLATE_MODEL: "${YOLO_PLATE_MODEL:-}"
+      # PIPELINE_VERSION: "${PIPELINE_VERSION:-12}"
     volumes:
       - backend_media:/app/media          # bearbeitete Bilder bleiben erhalten
       - backend_models:/app/backend/assets # heruntergeladene Modelle bleiben erhalten
